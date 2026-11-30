@@ -107,7 +107,8 @@ table.km{width:100%;border-collapse:collapse;font-size:14px}table.km td,table.km
 
 <script>
 /* ================= basics ================= */
-let TOKEN = localStorage.getItem("wy_tok") || "", ME = null, POLL = null, CACHE = {};
+let TOKEN = localStorage.getItem("wy_tok") || "", ME = null, POLL = null, CACHE = {}, VIEW = sessionStorage.getItem("wy_view") || "";
+const role = () => ME && ME.user.role === "admin" && VIEW ? VIEW : ME.user.role;   // management can preview the other roles
 const V = document.getElementById("view");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ST = { fit: ["Fit for use", "var(--green)", "🟢"], reported: ["Reported – do not drive", "var(--orange)", "🟠"], acknowledged: ["PUMC notified – returning", "var(--amber)", "🟡"],
@@ -177,15 +178,21 @@ function thumbs(kind, id, n, video, vdur) {
   let h = ""; for (let i = 0; i < n; i++) h += `<img loading="lazy" src="${esc(media(`${kind}/${id}/p${i}`))}" onclick="viewImg(this.src)" onerror="this.remove()">`;
   return (h ? `<div class="thumbs">${h}</div>` : "") + (video ? `<video class="v" controls playsinline preload="none" src="${esc(media(`${kind}/${id}/v`))}"></video>` : "");
 }
+function setView(r) { VIEW = r; sessionStorage.setItem("wy_view", r); closeSheet(); document.getElementById("who").textContent = ME.user.name + " · " + ROLE[role()]; viewBanner(); location.hash = "#" + TABS[role()][0][0]; render(); }
+function viewBanner() { let b = document.getElementById("vbanner"); if (!VIEW) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement("div"); b.id = "vbanner"; document.getElementById("hdr").after(b); }
+  b.style.cssText = "position:sticky;top:58px;z-index:19;background:#fef3c7;color:#92400e;font-size:13.5px;font-weight:700;padding:8px 14px;display:flex;justify-content:space-between;align-items:center";
+  b.innerHTML = `<span>👁 Viewing as ${ROLE[VIEW]} (test mode)</span><button class="btn sm" style="background:#92400e" onclick="setView('')">Back to Management</button>`; }
 function menu() {
   sheet(`<div class="row" style="margin-bottom:12px"><div style="flex:1"><b>${esc(ME.user.name)}</b><div class="small muted">${esc(ME.user.phone)} · ${ROLE[ME.user.role]}</div></div></div>
+   ${ME.user.role === "admin" ? `<div class="small" style="font-weight:700;color:var(--muted);margin-bottom:6px">👁 View the app as… (for testing)</div><div class="chips" style="margin-bottom:14px">${["admin", "driver", "pumc", "garage"].map(r => `<button class="chip ${role() === r ? "on" : ""}" onclick="setView('${r === "admin" ? "" : r}')">${ROLE[r]}</button>`).join("")}</div>` : ""}
    <button class="btn ghost full" onclick="closeSheet();shareApp()">📲 Share the app link</button>
    <button class="btn ghost full" style="margin-top:8px" onclick="closeSheet();location.reload()">🔄 Refresh</button>
    <button class="btn red full" style="margin-top:8px" onclick="signOut()">Sign out</button>`);
 }
 function shareApp() { const url = location.origin + "/"; const t = "WIYAK Fleet app — open this link and sign in with your phone number and PIN:\n" + url;
   if (navigator.share) navigator.share({ title: "WIYAK Fleet", text: t }).catch(() => {}); else navigator.clipboard && navigator.clipboard.writeText(t).then(() => toast("Link copied")); }
-async function signOut() { try { await api("/api/logout", { body: {} }); } catch (e) {} LOGROLE = ""; TOKEN = ""; localStorage.removeItem("wy_tok"); ME = null; closeSheet(); start(); }
+async function signOut() { try { await api("/api/logout", { body: {} }); } catch (e) {} LOGROLE = ""; VIEW = ""; sessionStorage.removeItem("wy_view"); viewBanner(); TOKEN = ""; localStorage.removeItem("wy_tok"); ME = null; closeSheet(); start(); }
 
 /* ================= sign in ================= */
 async function start() {
@@ -212,8 +219,9 @@ async function start() {
   }
   try { ME = await api("/api/me"); } catch (e) { if (!TOKEN) return; V.innerHTML = `<div class="card"><p>${esc(e.message)}</p><button class="btn" onclick="start()">Try again</button></div>`; return; }
   document.getElementById("hdr").hidden = false; document.getElementById("tabs").hidden = false;
-  document.getElementById("who").textContent = ME.user.name + " · " + ROLE[ME.user.role];
-  if (!location.hash || !allowed(page())) location.hash = "#" + TABS[ME.user.role][0][0]; else render();
+  if (ME.user.role !== "admin") VIEW = "";
+  document.getElementById("who").textContent = ME.user.name + " · " + ROLE[role()]; viewBanner();
+  if (!location.hash || !allowed(page())) location.hash = "#" + TABS[role()][0][0]; else render();
   POLL = setInterval(poll, 15000);
 }
 const RSEL = [["driver", "🚗", "Driver", "Start of shift, report, km", "linear-gradient(135deg,#1d3fd8,#3b82f6)"], ["pumc", "🅿️", "PUMC", "Foreman: reports & cars", "linear-gradient(135deg,#b45309,#f59e0b)"],
@@ -237,15 +245,15 @@ const TABS = {
 const EXTRA = { driver: ["inspect", "return", "mine"], pumc: [], garage: [], admin: ["car", "km", "insp", "check", "garage", "corner", "settings"] };
 const page = () => (location.hash.slice(1) || "").split("/")[0];
 const arg = () => decodeURIComponent((location.hash.slice(1) || "").split("/").slice(1).join("/"));
-const allowed = p => TABS[ME.user.role].some(t => t[0] === p) || EXTRA[ME.user.role].includes(p);
+const allowed = p => TABS[role()].some(t => t[0] === p) || EXTRA[role()].includes(p);
 window.addEventListener("hashchange", () => { closeSheet(); clearInterval(CHATT); render(); if (page() !== "corner") window.scrollTo(0, 0); });
 let NEWREP = 0;
 function tabsHTML() {
-  return TABS[ME.user.role].map(([k, i, l]) => `<a href="#${k}" class="${page() === k ? "on" : ""}"><i>${i}</i>${l}${k === "board" && NEWREP ? `<span class="nb">${NEWREP}</span>` : ""}</a>`).join("");
+  return TABS[role()].map(([k, i, l]) => `<a href="#${k}" class="${page() === k ? "on" : ""}"><i>${i}</i>${l}${k === "board" && NEWREP ? `<span class="nb">${NEWREP}</span>` : ""}</a>`).join("");
 }
 function render() {
   if (!ME) return;
-  const p = page(); if (!allowed(p)) { location.hash = "#" + TABS[ME.user.role][0][0]; return; }
+  const p = page(); if (!allowed(p)) { location.hash = "#" + TABS[role()][0][0]; return; }
   document.getElementById("tabs").innerHTML = tabsHTML();
   const fn = { home: vHome, check: vCheck, inspect: vInspect, report: vReport, return: vReturn, mine: vMine, board: vBoard, km: vKm, insp: vInsp,
     fleet: vFleet, car: vCar, garage: vGarage, dash: vDash, people: vPeople, more: vMore, settings: vMore, contact: vContact, corner: vCorner }[p];
@@ -253,7 +261,7 @@ function render() {
 }
 async function poll() {
   if (document.hidden || document.getElementById("sheet") || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) return;
-  if (["pumc", "admin"].includes(ME.user.role)) {
+  if (["pumc", "admin"].includes(role())) {
     try { const j = await api("/api/reports"); const fresh = j.reports.filter(r => !r.ack_at && r.id > (+localStorage.getItem("wy_seen") || 0));
       if (fresh.length && fresh.length !== NEWREP) { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); toast(`⚠️ New report: ${fresh[0].plate} – ${(ME.cats[fresh[0].cat] || {}).label || fresh[0].cat}`); }
       NEWREP = fresh.length; document.title = (NEWREP ? `(${NEWREP}) ` : "") + "WIYAK Fleet"; document.getElementById("tabs").innerHTML = tabsHTML(); } catch (e) {}
@@ -296,7 +304,7 @@ function vHome() {
    <p class="small muted" style="margin-top:16px">Always check your assigned car's plate before you drive out. Cars that have been reported or are in repair show a red <b>Do not drive</b> warning.</p>`;
 }
 function vCheck(p) {
-  V.innerHTML = `<h2>🔍 ${ME.user.role === "driver" ? "Car status" : "Check a car"}</h2><p class="small muted" style="margin-top:-6px">Type the plate of the car you've been assigned.</p><div class="card"><form onsubmit="event.preventDefault();doCheck(this)">${plateBox("plate", p)}<button class="btn full">Check</button></form></div><div id="res"></div>`;
+  V.innerHTML = `<h2>🔍 ${role() === "driver" ? "Car status" : "Check a car"}</h2><p class="small muted" style="margin-top:-6px">Type the plate of the car you've been assigned.</p><div class="card"><form onsubmit="event.preventDefault();doCheck(this)">${plateBox("plate", p)}<button class="btn full">Check</button></form></div><div id="res"></div>`;
   if (p) doCheck(V.querySelector("form"));
 }
 async function doCheck(f) {
@@ -304,11 +312,11 @@ async function doCheck(f) {
   res.innerHTML = `<div class="loading">Checking…</div>`;
   try { const j = await api("/api/car?plate=" + encodeURIComponent(v)), c = j.car, s = ST[c.status];
     res.innerHTML = `<div class="big-status" style="--c:${s[1]}">${plate(c.plate)}<b>${j.safe ? "✅ Safe to drive" : "⛔ DO NOT DRIVE"}</b><div>${s[2]} ${esc(s[0])}</div>${c.model ? `<div class="small" style="opacity:.9">${esc(c.model)}</div>` : ""}</div>
-     ${ME.user.role === "driver" ? `<div class="card" style="margin-top:12px"><p style="margin:0 0 10px">${j.safe ? "You can take this car. Do your start-of-shift photos, video and km first." : "This car must not be driven. Tell PUMC and ask for another car."}</p><div class="row">${j.safe ? `<a class="btn sm" href="#inspect/${encodeURIComponent(c.plate)}">📸 Start of shift</a>` : `<a class="btn sm" href="#contact">📞 Contact PUMC</a>`}<a class="btn ghost sm" href="#report/${encodeURIComponent(c.plate)}">⚠️ Report a problem</a></div></div>` : `
+     ${role() === "driver" ? `<div class="card" style="margin-top:12px"><p style="margin:0 0 10px">${j.safe ? "You can take this car. Do your start-of-shift photos, video and km first." : "This car must not be driven. Tell PUMC and ask for another car."}</p><div class="row">${j.safe ? `<a class="btn sm" href="#inspect/${encodeURIComponent(c.plate)}">📸 Start of shift</a>` : `<a class="btn sm" href="#contact">📞 Contact PUMC</a>`}<a class="btn ghost sm" href="#report/${encodeURIComponent(c.plate)}">⚠️ Report a problem</a></div></div>` : `
      <div class="card" style="margin-top:12px">${j.openReport ? `<b>Reported problem</b><p style="margin:4px 0">${esc((ME.cats[j.openReport.cat] || {}).label || "")}${j.openReport.text ? ": " + esc(j.openReport.text) : ""}</p><p class="small muted" style="margin:0">By ${esc(j.openReport.name)} · ${ago(j.openReport.created)}</p>`
         : j.lastEvent ? `<p class="small muted" style="margin:0">Last update: ${esc(j.lastEvent.action)} · ${ago(j.lastEvent.created)}</p>` : `<p class="small muted" style="margin:0">No problems reported.</p>`}
       ${c.last_km ? `<p class="small muted" style="margin:6px 0 0">Last recorded km: <b>${c.last_km.toLocaleString()}</b></p>` : ""}
-      ${ME.user.role === "admin" ? `<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#car/${c.id}">Full history ›</a></div>` : ""}</div>`}`;
+      ${role() === "admin" ? `<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#car/${c.id}">Full history ›</a></div>` : ""}</div>`}`;
   } catch (e) { res.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
 const CHECKS = [["dash", "Dashboard – no warning lights"], ["ac", "AC cooling, no smell"], ["lights", "Lights & indicators"], ["audio", "Bluetooth & radio"], ["tyres", "Tyres"], ["body", "Body – no new damage"], ["clean", "Clean inside"]];
@@ -425,7 +433,7 @@ const ACT = { ack: ["✅ Acknowledge", "", "Acknowledge this report?"], arrived:
   repaired: ["✅ Repaired – return to PUMC", "green", "Mark repairs done and car returned to PUMC?"], hold: ["🅿️ Hold at PUMC", "ghost", "Take this car off the road and hold it at PUMC?"] };
 const NEXT = { reported: ["ack", "arrived", "send_garage", "fit"], acknowledged: ["arrived", "send_garage", "fit"], pumc_hold: ["send_garage", "fit"], returned: ["fit", "send_garage"], sent_garage: ["receive"], in_garage: ["repaired"], fit: ["hold"] };
 const ROLEACT = { pumc: ["ack", "arrived", "send_garage", "fit", "hold"], garage: ["receive", "repaired"], admin: Object.keys(ACT) };
-const actBtns = c => (NEXT[c.status] || []).filter(a => ROLEACT[ME.user.role].includes(a) && (a !== "hold" || page() === "car")).map(a => `<button class="btn sm ${ACT[a][1]}" onclick="doAct(${c.id},'${a}','${esc(c.plate)}')">${ACT[a][0]}</button>`).join("");
+const actBtns = c => (NEXT[c.status] || []).filter(a => ROLEACT[role()].includes(a) && (a !== "hold" || page() === "car")).map(a => `<button class="btn sm ${ACT[a][1]}" onclick="doAct(${c.id},'${a}','${esc(c.plate)}')">${ACT[a][0]}</button>`).join("");
 function doAct(id, a, pl) {
   const box = sheet(`<b>${esc(pl)}</b><p style="margin:6px 0 10px">${esc(ACT[a][2])}</p><label class="f">Note (optional)<textarea id="anote" rows="2" maxlength="400" placeholder="${a === "repaired" ? "What was fixed?" : "e.g. sent to Al-Rai garage"}"></textarea></label>
     <button class="btn full" id="ago">${ACT[a][0]}</button><button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Cancel</button>`);
@@ -445,14 +453,14 @@ function repCard(r) {
   return `<div class="card" style="border-left:5px solid ${r.ack_at ? "var(--amber)" : "var(--orange)"}"><div class="row" style="justify-content:space-between">${plate(r.plate)}<span class="small muted">${ago(r.created)}</span></div>
    <div style="margin-top:8px;font-weight:800">${esc(c.label)} ${r.drivable ? `<span class="small muted">· still drivable</span>` : `<span class="small" style="color:var(--red)">· NOT safe to drive</span>`}</div>
    ${r.text ? `<p style="margin:4px 0">${esc(r.text)}</p>` : ""}<div class="small muted">Driver: ${esc(r.name)}${r.ack_at ? ` · ✓ acknowledged by ${esc(r.ack_by)}` : ""}</div>
-   ${ME.user.role === "admin" && r.phone ? `<div class="row" style="margin-top:8px"><span class="small muted">Contact ${esc(r.name.split(" ")[0])}:</span>${callBtns(r.phone, `Hello ${r.name.split(" ")[0]}, this is WIYAK management about your report on ${r.plate}.`)}</div>` : ""}
+   ${role() === "admin" && r.phone ? `<div class="row" style="margin-top:8px"><span class="small muted">Contact ${esc(r.name.split(" ")[0])}:</span>${callBtns(r.phone, `Hello ${r.name.split(" ")[0]}, this is WIYAK management about your report on ${r.plate}.`)}</div>` : ""}
    ${r.lat ? `<a class="small" target="_blank" rel="noopener" href="https://maps.google.com/?q=${r.lat},${r.lng}">📍 Open location</a>` : ""}${thumbs("rep", r.id, r.photos)}
-   <div class="row" style="margin-top:10px">${c.block ? actBtns({ id: r.car_id, status: r.status, plate: r.plate }) : `<button class="btn sm" onclick="noted(${r.id})">✓ Noted</button>`}${ME.user.role === "admin" ? `<a class="btn ghost sm" href="#car/${r.car_id}">History ›</a>` : ""}</div></div>`;
+   <div class="row" style="margin-top:10px">${c.block ? actBtns({ id: r.car_id, status: r.status, plate: r.plate }) : `<button class="btn sm" onclick="noted(${r.id})">✓ Noted</button>`}${role() === "admin" ? `<a class="btn ghost sm" href="#car/${r.car_id}">History ›</a>` : ""}</div></div>`;
 }
 async function vBoard(_, quiet) {
   try { const [r, c] = await Promise.all([api("/api/reports"), api("/api/cars")]);
     const newest = r.reports.reduce((a, x) => Math.max(a, x.id), 0); if (page() === "board") { localStorage.setItem("wy_seen", Math.max(newest, +localStorage.getItem("wy_seen") || 0)); NEWREP = 0; document.title = "WIYAK Fleet"; }
-    const by = s => c.cars.filter(x => x.status === s), carRow = x => `<div class="item"><div class="grow">${plate(x.plate)} <span class="small muted">${esc(x.model || "")}</span><div class="tiny muted">${ago(x.updated)}</div>${probHTML(x)}<div class="row" style="margin-top:8px">${actBtns(x)}${ME.user.role === "admin" ? `<a class="btn ghost sm" href="#car/${x.id}">›</a>` : ""}</div></div></div>`;
+    const by = s => c.cars.filter(x => x.status === s), carRow = x => `<div class="item"><div class="grow">${plate(x.plate)} <span class="small muted">${esc(x.model || "")}</span><div class="tiny muted">${ago(x.updated)}</div>${probHTML(x)}<div class="row" style="margin-top:8px">${actBtns(x)}${role() === "admin" ? `<a class="btn ghost sm" href="#car/${x.id}">›</a>` : ""}</div></div></div>`;
     const sec = (t, list, empty) => `<h3>${t} (${list.length})</h3><div class="card">${list.length ? list.map(carRow).join("") : `<p class="small muted" style="margin:0">${empty}</p>`}</div>`;
     const open = r.reports.filter(x => !["pumc_hold", "sent_garage", "in_garage", "returned"].includes(x.status) || !(ME.cats[x.cat] || {}).block);
     V.innerHTML = `<h2>📋 PUMC board</h2><h3>Reports from drivers (${open.length})</h3>${open.length ? open.map(repCard).join("") : `<div class="card"><p class="small muted" style="margin:0">No open reports. 🙌</p></div>`}
@@ -487,7 +495,7 @@ function setInDay(d) { INDAY = d; vInsp(); }
 /* ================= garage ================= */
 async function vGarage(_, quiet) {
   try { const [a, b, c] = await Promise.all([api("/api/cars?status=sent_garage"), api("/api/cars?status=in_garage"), api("/api/cars?status=returned")]);
-    const row = x => `<div class="item"><div class="grow">${plate(x.plate)} <span class="small muted">${esc(x.model || "")}</span><div class="tiny muted">since ${ago(x.updated)}</div>${probHTML(x)}<div class="row" style="margin-top:8px">${actBtns(x)}${ME.user.role === "admin" ? `<a class="btn ghost sm" href="#car/${x.id}">History ›</a>` : ""}</div></div></div>`;
+    const row = x => `<div class="item"><div class="grow">${plate(x.plate)} <span class="small muted">${esc(x.model || "")}</span><div class="tiny muted">since ${ago(x.updated)}</div>${probHTML(x)}<div class="row" style="margin-top:8px">${actBtns(x)}${role() === "admin" ? `<a class="btn ghost sm" href="#car/${x.id}">History ›</a>` : ""}</div></div></div>`;
     V.innerHTML = `<h2>🛠 Garage</h2><h3>📥 Coming from PUMC (${a.cars.length})</h3><div class="card">${a.cars.length ? a.cars.map(row).join("") : `<p class="small muted" style="margin:0">No cars on the way.</p>`}</div>
      <h3>🛠 In the garage (${b.cars.length})</h3><div class="card">${b.cars.length ? b.cars.map(row).join("") : `<p class="small muted" style="margin:0">No cars in the garage.</p>`}</div>
      <h3>🔷 Returned to PUMC, waiting for their check (${c.cars.length})</h3><div class="card">${c.cars.length ? c.cars.map(x => `<div class="item"><div class="grow">${plate(x.plate)} <span class="tiny muted">${ago(x.updated)}</span></div></div>`).join("") : `<p class="small muted" style="margin:0">None.</p>`}</div>`;
@@ -502,7 +510,7 @@ async function vFleet() {
     V.innerHTML = `<h2>🚗 Fleet <span class="small muted">(${j.cars.length})</span></h2>
      <input id="fq" placeholder="Search plate or model" oninput="fleetList()" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;font-size:16px;margin-bottom:10px">
      <div class="chips" style="margin-bottom:12px"><button class="chip ${FFILTER ? "" : "on"}" onclick="FFILTER='';vFleet()">All</button>${Object.keys(ST).filter(s => counts[s]).map(s => `<button class="chip ${FFILTER === s ? "on" : ""}" onclick="FFILTER='${s}';vFleet()">${ST[s][2]} ${counts[s]}</button>`).join("")}</div>
-     ${ME.user.role === "admin" ? `<button class="btn ghost full" style="margin-bottom:12px" onclick="addCars()">➕ Add cars</button>` : ""}<div class="card" id="flist"></div>`;
+     ${role() === "admin" ? `<button class="btn ghost full" style="margin-bottom:12px" onclick="addCars()">➕ Add cars</button>` : ""}<div class="card" id="flist"></div>`;
     fleetList();
   } catch (e) { V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
@@ -510,7 +518,7 @@ function fleetList() {
   const q = (document.getElementById("fq").value || "").toUpperCase().replace(/[\s\-\/\.]/g, "");
   const L = CACHE.cars.filter(c => (!FFILTER || c.status === FFILTER) && (!q || (c.plate + c.model).toUpperCase().replace(/[\s\-\/\.]/g, "").includes(q)));
   document.getElementById("flist").innerHTML = L.length ? L.slice(0, 300).map(c => `<a class="item" style="text-decoration:none;color:inherit" href="#car/${c.id}"><div class="grow">${plate(c.plate)} <span class="small muted">${esc(c.model || "")}</span>${c.last_km ? `<div class="tiny muted">${c.last_km.toLocaleString()} km</div>` : ""}</div>${badge(c.status)}</a>`).join("")
-    : `<p class="muted small" style="margin:0">${CACHE.cars.length ? "No cars match." : "No cars yet." + (ME.user.role === "admin" ? " Tap “Add cars” to add your fleet." : "")}</p>`;
+    : `<p class="muted small" style="margin:0">${CACHE.cars.length ? "No cars match." : "No cars yet." + (role() === "admin" ? " Tap “Add cars” to add your fleet." : "")}</p>`;
 }
 function addCars() {
   const box = sheet(`<b>➕ Add cars</b><p class="small muted">One car per line: plate, then a comma, then the model (optional). You can paste a whole list from a spreadsheet.</p>
@@ -531,7 +539,7 @@ async function vCar(id) {
      <h3>History</h3><div class="card timeline">${tl || `<p class="small muted" style="margin:0">No history yet.</p>`}</div>
      ${j.returns.length ? `<h3>Recent km</h3><div class="card"><table class="km">${j.returns.map(r => `<tr><td>${esc(r.day)}</td><td>${esc(r.name)}</td><td><b>${r.km.toLocaleString()}</b></td></tr>`).join("")}</table></div>` : ""}
      ${j.inspections.length ? `<h3>Recent inspections</h3><div class="card">${j.inspections.map(r => `<div class="item"><div class="grow"><b class="small">${esc(r.day)} · ${esc(r.name)}</b> <span class="tiny muted">${esc(r.shift)}</span>${r.purged ? "" : thumbs("insp", r.id, r.photos, r.video)}</div></div>`).join("")}</div>` : ""}
-     ${ME.user.role === "admin" ? `<h3>Manage</h3><div class="card"><div class="row"><button class="btn ghost sm" onclick="editCar(${c.id},'${esc(c.plate)}','${esc(c.model || "")}')">✏️ Edit plate/model</button>${c.status === "retired" ? `<button class="btn ghost sm" onclick="carEdit(${c.id},{restore:1})">↩ Return to fleet</button>` : `<button class="btn ghost sm" style="color:var(--red);border-color:var(--red)" onclick="if(confirm('Remove ${esc(c.plate)} from the fleet?'))carEdit(${c.id},{remove:1})">Remove from fleet</button>`}</div></div>` : ""}`;
+     ${role() === "admin" ? `<h3>Manage</h3><div class="card"><div class="row"><button class="btn ghost sm" onclick="editCar(${c.id},'${esc(c.plate)}','${esc(c.model || "")}')">✏️ Edit plate/model</button>${c.status === "retired" ? `<button class="btn ghost sm" onclick="carEdit(${c.id},{restore:1})">↩ Return to fleet</button>` : `<button class="btn ghost sm" style="color:var(--red);border-color:var(--red)" onclick="if(confirm('Remove ${esc(c.plate)} from the fleet?'))carEdit(${c.id},{remove:1})">Remove from fleet</button>`}</div></div>` : ""}`;
   } catch (e) { V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
 function editCar(id, p, m) {
@@ -590,8 +598,8 @@ async function saveShifts(b) { b.disabled = true; try { const j = await api("/ap
 async function vContact() {
   const list = ME.contacts || [];
   const helpline = `<h3>📞 WIYAK contacts</h3><div class="card">${list.length ? list.map(c => `<div class="contact"><div class="grow"><b>${esc(c.name)}</b><div class="small muted">${esc(c.phone)}</div></div>${callBtns(c.phone)}</div>`).join("")
-    : `<p class="small muted" style="margin:0">${ME.user.role === "admin" ? "No numbers yet. Add them under ⚙️ More › Contact numbers." : "Management hasn't added the contact numbers yet."}</p>`}</div>`;
-  if (ME.user.role !== "admin") { V.innerHTML = `<h2>📞 Contact</h2>${helpline}<p class="small muted">To report a fault with a car, use ⚠️ Report so PUMC gets the details and photos.</p>`; return; }
+    : `<p class="small muted" style="margin:0">${role() === "admin" ? "No numbers yet. Add them under ⚙️ More › Contact numbers." : "Management hasn't added the contact numbers yet."}</p>`}</div>`;
+  if (role() !== "admin") { V.innerHTML = `<h2>📞 Contact</h2>${helpline}<p class="small muted">To report a fault with a car, use ⚠️ Report so PUMC gets the details and photos.</p>`; return; }
   try { const j = await api("/api/users"); CACHE.users = j.users;
     const grp = r => j.users.filter(u => u.role === r && u.active), row = u => `<div class="contact" data-n="${esc((u.name + " " + u.phone).toLowerCase())}"><div class="grow"><b>${esc(u.name)}</b><div class="small muted">${esc(u.phone)}</div></div>${callBtns(u.phone)}</div>`;
     const sec = (t, L, empty) => `<h3>${t} (${L.length})</h3><div class="card">${L.length ? L.map(row).join("") : `<p class="small muted" style="margin:0">${empty}</p>`}</div>`;
@@ -607,7 +615,7 @@ let CHAT = [], CHATT = null, CHATLAST = 0;
 function chatHTML(m, prev) {
   if (m.deleted) return "";
   const mine = m.uid === ME.user.id, d = new Date(m.created).toDateString(), pd = prev ? new Date(prev.created).toDateString() : "";
-  const canDel = mine || ME.user.role === "admin";
+  const canDel = mine || role() === "admin";
   return (d !== pd ? `<div class="dayline">${d === new Date().toDateString() ? "Today" : new Date(m.created).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</div>` : "") +
     `<div class="msg ${mine ? "me" : ""}" data-id="${m.id}"><div class="who ${m.role === "admin" ? "mg" : ""}">${esc(m.name)}${m.role === "admin" ? " · Management" : ""}</div>${m.text ? `<div class="tx">${esc(m.text)}</div>` : ""}${m.photo ? `<img loading="lazy" src="${esc(media(`chat/${m.id}/p0`))}" onclick="viewImg(this.src)">` : ""}
      <div class="tm">${tm(m.created)}${canDel ? `<button class="del" onclick="chatDel(${m.id})">${mine ? "Delete" : "Remove"}</button>` : ""}</div></div>`;
