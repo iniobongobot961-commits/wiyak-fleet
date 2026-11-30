@@ -1,0 +1,21 @@
+name = "wiyak-fleet"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# The app's screens (index.html, icons) are in the public folder
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wiyak-fleet"
+database_id = "a4207a9e-8a3a-48a0-9259-25f9396b89fa"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "wiyak-fleet-media"
+
+# Daily clean-up of old inspection photos/videos (4am Kuwait time)
+[triggers]
+crons = ["0 1 * * *"]
