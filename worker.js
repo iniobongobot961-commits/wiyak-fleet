@@ -199,8 +199,8 @@ async function api(req, env, url) {
     let rows = st ? await all(env, "SELECT * FROM cars WHERE status=? ORDER BY updated DESC", st)
       : await all(env, "SELECT * FROM cars WHERE status<>'retired' ORDER BY CASE status WHEN 'fit' THEN 1 ELSE 0 END, updated DESC");
     if (ALLOW) rows = rows.filter(c => ALLOW.includes(c.status));
-    if (u.role !== "admin" && rows.length) {
-      const reps = await all(env, `SELECT id,car_id,cat,text,drivable,photos,created FROM reports WHERE open=1 AND car_id IN (${rows.map(() => "?").join(",")}) ORDER BY id DESC`, ...rows.map(c => c.id));
+    if (rows.length) {
+      const reps = await all(env, "SELECT id,car_id,cat,text,drivable,photos,created FROM reports WHERE open=1 ORDER BY id DESC LIMIT 500");
       rows = rows.map(c => ({ ...c, problems: reps.filter(r => r.car_id === c.id).slice(0, 3) }));
     }
     return json({ cars: rows });
