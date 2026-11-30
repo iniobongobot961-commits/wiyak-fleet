@@ -253,7 +253,7 @@ function viewBanner() { let b = document.getElementById("vbanner"); if (!VIEW) {
   b.style.cssText = "position:sticky;top:58px;z-index:19;background:#fef3c7;color:#92400e;font-size:13.5px;font-weight:700;padding:8px 14px;display:flex;justify-content:space-between;align-items:center";
   b.innerHTML = `<span>Viewing as ${ROLE[VIEW]} (test mode)</span><button class="btn sm" style="background:#92400e" onclick="setView('')">Back to Management</button>`; }
 function menu() {
-  sheet(`<div class="row" style="margin-bottom:12px"><div style="flex:1"><b>${esc(ME.user.name)}</b><div class="small muted">${esc(ME.user.phone)} · ${ROLE[ME.user.role]}</div></div></div>
+  sheet(`<div class="row" style="margin-bottom:12px"><div style="flex:1"><b>${esc(ME.user.name)}</b><div class="small muted">${esc(ME.user.phone)} · ${ROLE[ME.user.role]}${ME.user.owner ? " · App admin" : ""}</div></div></div>
    ${ME.user.role === "admin" ? `<div class="small" style="font-weight:700;color:var(--muted);margin-bottom:6px">View the app as… (for testing)</div><div class="chips" style="margin-bottom:14px">${["admin", "driver", "pumc", "garage"].map(r => `<button class="chip ${role() === r ? "on" : ""}" onclick="setView('${r === "admin" ? "" : r}')">${ROLE[r]}</button>`).join("")}</div>` : ""}
    ${ME.user.role !== "admin" ? `<button class="btn ghost full" style="margin-bottom:8px" onclick="SPEAK=!SPEAK;localStorage.setItem('wy_speak',SPEAK?'on':'off');closeSheet();toast(SPEAK?'Spoken alerts on':'Spoken alerts off')">${ic("speaker")} Spoken alerts: ${SPEAK ? "On" : "Off"}</button>` : ""}
    <button class="btn ghost full" onclick="closeSheet();shareApp()">Share the app link</button>
@@ -674,12 +674,13 @@ async function vPeople() {
   try { const j = await api("/api/users"); CACHE.users = j.users;
     const grp = r => j.users.filter(u => u.role === r);
     V.innerHTML = `<h2>People</h2><button class="btn full" style="margin-bottom:12px" onclick="personForm()">Add a person</button>
-     ${["admin", "pumc", "garage", "driver"].map(r => `<h3>${ROLE[r]} (${grp(r).length})</h3><div class="card">${grp(r).length ? grp(r).map(u => `<div class="item" onclick="personForm(${u.id})" style="cursor:pointer"><div class="grow"><b>${esc(u.name)}</b>${u.active ? "" : ` <span class="tiny" style="color:var(--red)">· deactivated</span>`}<div class="small muted">${esc(u.phone)}</div></div><span class="muted">›</span></div>`).join("") : `<p class="small muted" style="margin:0">None.</p>`}</div>`).join("")}`;
+     ${["admin", "pumc", "garage", "driver"].map(r => `<h3>${ROLE[r]} (${grp(r).length})</h3><div class="card">${grp(r).length ? grp(r).map(u => `<div class="item" onclick="personForm(${u.id})" style="cursor:pointer"><div class="grow"><b>${esc(u.name)}</b>${u.owner ? ` <span class="ntag">App admin</span>` : ""}${u.active ? "" : ` <span class="tiny" style="color:var(--red)">· deactivated</span>`}<div class="small muted">${esc(u.phone)}</div></div><span class="muted">›</span></div>`).join("") : `<p class="small muted" style="margin:0">None.</p>`}</div>`).join("")}`;
   } catch (e) { V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
 function personForm(id) {
   const u = id ? CACHE.users.find(x => x.id === id) : null;
-  const box = sheet(`<b>${u ? "Edit " + esc(u.name) : "Add a person"}</b>
+  if (u && u.owner && !ME.user.owner) { sheet(`<b>${esc(u.name)}</b> <span class="ntag">App admin</span><p class="small muted">This person built and runs the app. Only they can change this account.</p><div class="row">${callBtns(u.phone)}</div><button class="btn ghost full" style="margin-top:12px" onclick="closeSheet()">Close</button>`); return; }
+  const box = sheet(`<b>${u ? "Edit " + esc(u.name) : "Add a person"}</b>${u && u.owner ? ` <span class="ntag">App admin</span>` : ""}
    <label class="f" style="margin-top:10px">Name<input id="pn" value="${esc(u ? u.name : "")}"></label>
    <label class="f">Phone number<input id="pp" type="tel" value="${esc(u ? u.phone : "")}" placeholder="+965 5xxx xxxx"></label>
    <label class="f">Role<select id="pr">${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${u ? (u.role === k ? "selected" : "") : (k === "driver" ? "selected" : "")}>${l}</option>`).join("")}</select></label>
