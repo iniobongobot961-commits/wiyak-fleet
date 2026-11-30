@@ -3,11 +3,12 @@
    The first person to open the app on a brand-new database creates the management (admin) account. */
 
 const INSPECTION_KEEP_DAYS = 30;   // morning-inspection photos/videos are deleted after this many days (report photos are kept)
-const PHOTO_MAX = 1_600_000, VIDEO_MAX = 30 * 1048576, VIDEO_SEC = 60;
+const PHOTO_MAX = 1_600_000, VIDEO_MAX = 30 * 1048576, VIDEO_SEC = 60, AUDIO_MAX = 4 * 1048576;   // voice notes: up to 60 s
 const DEFAULT_SHIFTS = ["5:00 AM", "10:00 AM", "12:00 PM"];
 const ROLES = ["driver", "pumc", "garage", "admin"];
 const ROLE_LABEL = { driver: "Driver", pumc: "PUMC", garage: "Garage", admin: "Management" };
-const CHAT_MAX = 500;
+const CHAT_MAX = 400, CHAT_WORDS = 50, CHAT_DAILY = 10;   // Drivers Corner: per message / per driver per day (management unlimited)
+const dayStart = () => Date.parse(kwDay() + "T00:00:00+03:00");
 const CATS = {                       // report categories; block:false = the car stays "fit" (e.g. low fuel)
   ac: { label: "AC (smell / not cooling)", block: true }, brakes: { label: "Brakes", block: true },
   suspension: { label: "Suspension / steering", block: true }, tyre: { label: "Tyre / puncture", block: true },
@@ -64,7 +65,8 @@ function setup(env) {
     `CREATE INDEX IF NOT EXISTS ix_ins ON inspections(day)`,
     `CREATE INDEX IF NOT EXISTS ix_ev ON events(car_id, created)`,
     `CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`
-  ].map(s => env.DB.prepare(s))).then(() => env.DB.prepare("ALTER TABLE inspections ADD COLUMN km INTEGER").run().catch(() => {}))
+  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0"]
+      .map(q => env.DB.prepare(q).run().catch(() => {}))))
     .catch(e => { ready = null; throw e; });
 }
 const one = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).first();
@@ -83,11 +85,11 @@ const need = (u, roles) => { if (!u) throw new E("Please sign in.", 401); if (ro
 const pubUser = u => ({ id: u.id, name: u.name, phone: u.phone, role: u.role, active: !!u.active });
 async function carByPlate(env, plate) { const k = plateKey(plate); if (!k) throw new E("Please enter the plate number."); const c = await one(env, "SELECT * FROM cars WHERE pkey=?", k); if (!c) throw new E(`Car ${String(plate).toUpperCase()} isn't in the fleet list. Check the plate or ask management to add it.`, 404); return c; }
 async function logEvent(env, car, u, action, status, note) {
-  await run(env, "INSERT INTO events(car_id,plate,uid,name,role,action,status,note,created) VALUES(?,?,?,?,?,?,?,?,?)", car.id, car.plate, u ? u.id : null, u ? u.name : "System", u ? u.role : "", action, status, note || "", now());
+  return (await run(env, "INSERT INTO events(car_id,plate,uid,name,role,action,status,note,created) VALUES(?,?,?,?,?,?,?,?,?)", car.id, car.plate, u ? u.id : null, u ? u.name : "System", u ? u.role : "", action, status, note || "", now())).meta.last_row_id;
 }
 async function setStatus(env, car, status, u, action, note) {
   await run(env, "UPDATE cars SET status=?, updated=? WHERE id=?", status, now(), car.id);
-  await logEvent(env, car, u, action, status, note);
+  return logEvent(env, car, u, action, status, note);
 }
 
 async function serveMedia(req, env, key) {
@@ -145,12 +147,19 @@ async function api(req, env, url) {
   if (p === "/api/media" && POST) {
     need(u);
     const kind = q.get("kind"), id = +q.get("id") || 0, n = Math.max(0, Math.min(6, +q.get("n") || 0));
-    const table = { rep: "reports", insp: "inspections", ret: "returns", chat: "chat" }[kind]; if (!table) throw new E("Unknown upload");
+    const table = { rep: "reports", insp: "inspections", ret: "returns", chat: "chat", ev: "events" }[kind]; if (!table) throw new E("Unknown upload");
     const row = await one(env, `SELECT * FROM ${table} WHERE id=?`, id);
     if (!row || (row.uid !== u.id && u.role !== "admin")) throw new E("Not found", 404);
     const type = (req.headers.get("Content-Type") || "").split(";")[0].toLowerCase(), len = +req.headers.get("Content-Length") || 0;
-    const isVideo = type.startsWith("video/");
+    const isVideo = type.startsWith("video/"), isAudio = type.startsWith("audio/");
     if (!len) throw new E("Upload failed. Please try again.");
+    if (isAudio || kind === "ev") {
+      if (!isAudio || !["rep", "ev"].includes(kind)) throw new E("Voice notes can be added to reports and PUMC/garage updates.");
+      if (len > AUDIO_MAX) throw new E("The voice note is too long (max 60 seconds).", 413);
+      await env.MEDIA.put(`${kind}/${id}/a`, req.body, { httpMetadata: { contentType: type } });
+      await run(env, `UPDATE ${table} SET audio=1 WHERE id=?`, id);
+      return json({ ok: true });
+    }
     if (isVideo) {
       if (kind !== "insp") throw new E("Videos can only be added to inspections.");
       const dur = Math.round(+q.get("dur") || 0);
@@ -169,8 +178,9 @@ async function api(req, env, url) {
   if (p === "/api/media" && !POST) {
     need(u);
     const key = q.get("key") || "";
-    if (!/^(rep|insp|ret|chat)\/\d+\/(p[0-5]|v)$/.test(key)) return new Response("Not found", { status: 404 });
+    if (!/^(rep|insp|ret|chat|ev)\/\d+\/(p[0-5]|v|a)$/.test(key)) return new Response("Not found", { status: 404 });
     if (key.startsWith("chat/")) { if (!["driver", "admin"].includes(u.role)) return new Response("Not found", { status: 404 }); }
+    else if (key.startsWith("ev/")) { if (u.role === "driver") return new Response("Not found", { status: 404 }); }
     else if (u.role === "driver") {   // drivers may only see their own uploads
       const [kind, id] = key.split("/"), table = { rep: "reports", insp: "inspections", ret: "returns" }[kind];
       const row = await one(env, `SELECT uid FROM ${table} WHERE id=?`, +id); if (!row || row.uid !== u.id) return new Response("Not found", { status: 404 });
@@ -200,8 +210,12 @@ async function api(req, env, url) {
       : await all(env, "SELECT * FROM cars WHERE status<>'retired' ORDER BY CASE status WHEN 'fit' THEN 1 ELSE 0 END, updated DESC");
     if (ALLOW) rows = rows.filter(c => ALLOW.includes(c.status));
     if (rows.length) {
-      const reps = await all(env, "SELECT id,car_id,cat,text,drivable,photos,created FROM reports WHERE open=1 ORDER BY id DESC LIMIT 500");
-      rows = rows.map(c => ({ ...c, problems: reps.filter(r => r.car_id === c.id).slice(0, 3) }));
+      const [reps, notes] = await Promise.all([all(env, "SELECT id,car_id,cat,text,drivable,photos,audio,name,created FROM reports WHERE open=1 ORDER BY id DESC LIMIT 500"),
+        all(env, "SELECT id,car_id,name,role,action,note,audio,status,created FROM events WHERE created>? ORDER BY id DESC LIMIT 1500", now() - 30 * 864e5)]);
+      // voice/text notes from PUMC & garage since the car was last marked fit (this repair only)
+      const lastFit = {}; for (const e of notes) if (e.status === "fit" && !(e.car_id in lastFit)) lastFit[e.car_id] = e.id;
+      rows = rows.map(c => ({ ...c, problems: reps.filter(r => r.car_id === c.id).slice(0, 3),
+        notes: notes.filter(e => e.car_id === c.id && e.id > (lastFit[c.id] || 0) && ["pumc", "garage", "admin"].includes(e.role) && (e.audio || e.note)).slice(0, 4) }));
     }
     return json({ cars: rows });
   }
@@ -245,7 +259,7 @@ async function api(req, env, url) {
     const b = await body(req), c = await carByPlate(env, b.plate), cat = CATS[b.cat] ? b.cat : "other";
     if (c.status === "retired") throw new E("This car has been removed from the fleet.");
     const text = String(b.text || "").trim().slice(0, 600);
-    if (cat === "other" && text.length < 3) throw new E("Please describe the problem.");
+    if (cat === "other" && text.length < 3 && !b.voice) throw new E("Please describe the problem, or record a voice note.");
     const r = await run(env, "INSERT INTO reports(car_id,plate,uid,name,cat,drivable,text,lat,lng,created,day) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
       c.id, c.plate, u.id, u.name, cat, b.drivable ? 1 : 0, text, +b.lat || null, +b.lng || null, now(), kwDay());
     const blocks = CATS[cat].block;
@@ -293,10 +307,10 @@ async function api(req, env, url) {
     if (!A.roles.includes(u.role)) throw new E("Your account can't do that.", 403);
     const c = await one(env, "SELECT * FROM cars WHERE id=?", +b.car || 0); if (!c) throw new E("Car not found", 404);
     if (!A.from.includes(c.status)) throw new E(`This car is "${STATUS[c.status]}", so that step isn't possible now. Refresh to see the latest.`, 409);
-    await setStatus(env, c, A.to, u, A.label, String(b.note || "").slice(0, 400));
+    const eventId = await setStatus(env, c, A.to, u, A.label, String(b.note || "").slice(0, 400));
     if (b.action === "ack") await run(env, "UPDATE reports SET ack_by=?, ack_at=? WHERE car_id=? AND open=1 AND ack_at IS NULL", u.name, now(), c.id);
     if (A.to === "fit") await run(env, "UPDATE reports SET open=0 WHERE car_id=? AND open=1", c.id);
-    return json({ ok: true, status: A.to });
+    return json({ ok: true, status: A.to, eventId });
   }
   if (p === "/api/report/close" && POST) {   // for reports that don't take the car off the road (e.g. low fuel): "Noted"
     need(u, ["pumc", "admin"]);
@@ -384,18 +398,23 @@ async function api(req, env, url) {
     need(u, ["driver", "admin"]);
     const after = +q.get("after") || 0, before = +q.get("before") || 0;
     const rows = after ? await all(env, "SELECT id,uid,name,role,text,photo,deleted,created FROM chat WHERE id>? ORDER BY id LIMIT 100", after)
-      : (await all(env, `SELECT id,uid,name,role,text,photo,deleted,created FROM chat ${before ? "WHERE id<?" : ""} ORDER BY id DESC LIMIT 60`, ...(before ? [before] : []))).reverse();
+      : (await all(env, `SELECT id,uid,name,role,text,photo,deleted,created FROM chat ${before ? "WHERE id<?" : ""} ORDER BY id DESC LIMIT 100`, ...(before ? [before] : []))).reverse();
+    const left = !after && !before && u.role === "driver" ? Math.max(0, CHAT_DAILY - (await one(env, "SELECT COUNT(*) n FROM chat WHERE uid=? AND created>=?", u.id, dayStart())).n) : null;
     const gone = after ? (await all(env, "SELECT id FROM chat WHERE deleted=1 AND id>? AND id<=?", Math.max(0, after - 200), after)).map(r => r.id) : [];
-    return json({ messages: rows.map(m => m.deleted ? { id: m.id, deleted: 1 } : m), gone });
+    return json({ messages: rows.map(m => m.deleted ? { id: m.id, deleted: 1 } : m), gone, left });
   }
   if (p === "/api/chat" && POST) {
     need(u, ["driver", "admin"]);
     const b = await body(req), text = String(b.text || "").trim().slice(0, CHAT_MAX);
     if (!text && !b.photo) throw new E("Type a message.");
+    if ((text.match(/\S+/g) || []).length > CHAT_WORDS) throw new E(`Please keep messages to ${CHAT_WORDS} words.`);
+    let left = null;
+    if (u.role === "driver") { const n = (await one(env, "SELECT COUNT(*) n FROM chat WHERE uid=? AND created>=?", u.id, dayStart())).n;
+      if (n >= CHAT_DAILY) throw new E(`You've used your ${CHAT_DAILY} messages for today. See you tomorrow!`, 429); left = CHAT_DAILY - n - 1; }
     const last = await one(env, "SELECT created FROM chat WHERE uid=? ORDER BY id DESC LIMIT 1", u.id);
     if (last && now() - last.created < 1000) throw new E("Slow down a little 🙂", 429);
     const r = await run(env, "INSERT INTO chat(uid,name,role,text,created) VALUES(?,?,?,?,?)", u.id, u.name, u.role, text, now());
-    return json({ id: r.meta.last_row_id });
+    return json({ id: r.meta.last_row_id, left });
   }
   if (p === "/api/chat/delete" && POST) {
     need(u, ["driver", "admin"]);
