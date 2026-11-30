@@ -69,8 +69,10 @@ function setup(env) {
     `CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, by_name TEXT, title TEXT, body TEXT, audience TEXT, important INTEGER DEFAULT 0, remind_min INTEGER DEFAULT 0, audio INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created INTEGER, expires INTEGER)`,
     `CREATE TABLE IF NOT EXISTS notice_reads(notice_id INTEGER, uid INTEGER, ack_at INTEGER, PRIMARY KEY(notice_id, uid))`,
     `CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`
-  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0"]
+  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0"]
       .map(q => env.DB.prepare(q).run().catch(() => {}))))
+    // the person who set the app up is the App admin (builder)
+    .then(() => env.DB.prepare("UPDATE users SET owner=1 WHERE id=(SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE owner=1)").run().catch(() => {}))
     .catch(e => { ready = null; throw e; });
 }
 const one = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).first();
@@ -86,7 +88,7 @@ async function who(req, env, q) {
   return u ? { ...u, token: tok } : null;
 }
 const need = (u, roles) => { if (!u) throw new E("Please sign in.", 401); if (roles && !roles.includes(u.role)) throw new E("Your account can't do that.", 403); return u; };
-const pubUser = u => ({ id: u.id, name: u.name, phone: u.phone, role: u.role, active: !!u.active });
+const pubUser = u => ({ id: u.id, name: u.name, phone: u.phone, role: u.role, active: !!u.active, owner: !!u.owner });
 async function carByPlate(env, plate) { const k = plateKey(plate); if (!k) throw new E("Please enter the plate number."); const c = await one(env, "SELECT * FROM cars WHERE pkey=?", k); if (!c) throw new E(`Car ${String(plate).toUpperCase()} isn't in the fleet list. Check the plate or ask management to add it.`, 404); return c; }
 async function logEvent(env, car, u, action, status, note) {
   return (await run(env, "INSERT INTO events(car_id,plate,uid,name,role,action,status,note,created) VALUES(?,?,?,?,?,?,?,?,?)", car.id, car.plate, u ? u.id : null, u ? u.name : "System", u ? u.role : "", action, status, note || "", now())).meta.last_row_id;
@@ -169,7 +171,7 @@ async function api(req, env, url) {
     const b = await body(req), phone = cleanPhone(b.phone), name = String(b.name || "").trim().slice(0, 60), pin = String(b.pin || "");
     if (!name || phone.length < 7 || !/^\d{4,6}$/.test(pin)) throw new E("Enter your name, phone number and a 4–6 digit PIN.");
     const salt = rand(8);
-    const r = await run(env, "INSERT INTO users(phone,name,role,salt,pin,created) VALUES(?,?,?,?,?,?)", phone, name, "admin", salt, await hashPin(salt, pin), now());
+    const r = await run(env, "INSERT INTO users(phone,name,role,salt,pin,owner,created) VALUES(?,?,?,?,?,1,?)", phone, name, "admin", salt, await hashPin(salt, pin), now());
     const token = rand(24); await run(env, "INSERT INTO sessions(token,uid,created) VALUES(?,?,?)", token, r.meta.last_row_id, now());
     return json({ token });
   }
@@ -419,6 +421,7 @@ async function api(req, env, url) {
     if (b.id) {
       const x = await one(env, "SELECT * FROM users WHERE id=?", +b.id); if (!x) throw new E("Person not found", 404);
       if (x.id === u.id && (role !== "admin" || b.active === false)) throw new E("You can't remove your own management access.");
+      if (x.owner && !u.owner && (role !== "admin" || b.active === false || b.pin || (phone && phone !== x.phone))) throw new E("This is the App admin account. Only the App admin can change it.", 403);
       if (phone && phone !== x.phone && await one(env, "SELECT id FROM users WHERE phone=?", phone)) throw new E("Another person already has that phone number.");
       await run(env, "UPDATE users SET name=?, phone=?, role=?, active=? WHERE id=?", name || x.name, phone || x.phone, role, b.active === false ? 0 : 1, x.id);
       if (b.pin) { if (!/^\d{4,6}$/.test(String(b.pin))) throw new E("The PIN must be 4–6 digits."); const salt = rand(8); await run(env, "UPDATE users SET salt=?, pin=?, fails=0, lock_until=0 WHERE id=?", salt, await hashPin(salt, String(b.pin)), x.id); }
