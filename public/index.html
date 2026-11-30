@@ -98,6 +98,14 @@ table.km{width:100%;border-collapse:collapse;font-size:14px}table.km td,table.km
 .composer textarea{flex:1;border:1.5px solid var(--line);border-radius:20px;padding:10px 14px;font-size:16px;resize:none;max-height:120px;background:#fff;outline:none}
 .composer .ib{width:44px;height:44px;border-radius:50%;background:#fff;color:var(--blue);cursor:pointer;flex:none;border:1px solid #d7d4cc;display:inline-flex;align-items:center;justify-content:center}.composer .ib svg{width:20px;height:20px}
 .composer .send{background:var(--blue);color:#fff;border:0}
+/* announcements */
+#ntbar{max-width:720px;margin:0 auto;padding:12px 14px 0}#ntbar:empty{display:none}
+.nt{background:#fff;border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:12px;padding:10px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:center;cursor:pointer;box-shadow:var(--shadow)}
+.nt.imp{border-left-color:var(--red)}.nt .grow{flex:1;min-width:0}.nt .t{font-weight:600;color:var(--blue);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nt .b{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nt i{color:var(--gold);line-height:0}.nt.imp i{color:var(--red)}
+.ntag{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;border-radius:6px;padding:2px 7px;background:var(--goldbg);color:#8a6a12}.ntag.imp{background:#f8e3e1;color:var(--red)}
+.ntpop h2{margin:8px 0 6px}.ntpop .body{white-space:pre-wrap;font-size:16px;line-height:1.55}
+.bar{height:6px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:6px}.bar div{height:100%;background:var(--green)}
 /* voice notes */
 .voice{margin:2px 0 14px}.voice audio,.va{width:100%;height:40px;margin-top:8px;display:block}
 .vrec.on{background:var(--red) !important;color:#fff !important;border-color:var(--red) !important}.vt{margin-left:8px}
@@ -118,6 +126,7 @@ table.km{width:100%;border-collapse:collapse;font-size:14px}table.km td,table.km
   <div class="brand"><b>WIYAK <em>Fleet</em></b><span id="who"></span></div>
   <button class="hbtn" onclick="menu()">☰</button>
 </header>
+<div id="ntbar"></div>
 <main id="view"><div class="loading">Loading…</div></main>
 <nav class="tabs" id="tabs" hidden></nav>
 
@@ -132,7 +141,7 @@ const ICONS = { home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
   park: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M10 16V8h3a2.5 2.5 0 0 1 0 5h-3"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', stop: '<circle cx="12" cy="12" r="9"/><path d="M7 7l10 10"/>',
   ok: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 10"/>', send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>', wa: '<path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/><path d="M9 9.5c.3 2.3 2.2 4.2 4.5 4.5l1-1.2 1.8.8c-.2 1-1 1.7-2 1.7A6 6 0 0 1 8.5 9.4c0-1 .7-1.8 1.7-2l.8 1.8z"/>',
-  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>', square: '<rect x="7" y="7" width="10" height="10" rx="2"/>', plus: '<path d="M12 5v14M5 12h14"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>' };
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>', megaphone: '<path d="M4 10v4h3l7 4.5v-13L7 10z"/><path d="M17.5 9.5a3.5 3.5 0 0 1 0 5M20 7a7 7 0 0 1 0 10"/>', speaker: '<path d="M4 10v4h3l5 4V6l-5 4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>', square: '<rect x="7" y="7" width="10" height="10" rx="2"/>', plus: '<path d="M12 5v14M5 12h14"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>' };
 const ic = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 let TOKEN = localStorage.getItem("wy_tok") || "", ME = null, POLL = null, CACHE = {}, VIEW = sessionStorage.getItem("wy_view") || "";
 const role = () => ME && ME.user.role === "admin" && VIEW ? VIEW : ME.user.role;   // management can preview the other roles
@@ -246,13 +255,14 @@ function viewBanner() { let b = document.getElementById("vbanner"); if (!VIEW) {
 function menu() {
   sheet(`<div class="row" style="margin-bottom:12px"><div style="flex:1"><b>${esc(ME.user.name)}</b><div class="small muted">${esc(ME.user.phone)} · ${ROLE[ME.user.role]}</div></div></div>
    ${ME.user.role === "admin" ? `<div class="small" style="font-weight:700;color:var(--muted);margin-bottom:6px">View the app as… (for testing)</div><div class="chips" style="margin-bottom:14px">${["admin", "driver", "pumc", "garage"].map(r => `<button class="chip ${role() === r ? "on" : ""}" onclick="setView('${r === "admin" ? "" : r}')">${ROLE[r]}</button>`).join("")}</div>` : ""}
+   ${ME.user.role !== "admin" ? `<button class="btn ghost full" style="margin-bottom:8px" onclick="SPEAK=!SPEAK;localStorage.setItem('wy_speak',SPEAK?'on':'off');closeSheet();toast(SPEAK?'Spoken alerts on':'Spoken alerts off')">${ic("speaker")} Spoken alerts: ${SPEAK ? "On" : "Off"}</button>` : ""}
    <button class="btn ghost full" onclick="closeSheet();shareApp()">Share the app link</button>
    <button class="btn ghost full" style="margin-top:8px" onclick="closeSheet();location.reload()">Refresh</button>
    <button class="btn red full" style="margin-top:8px" onclick="signOut()">Sign out</button>`);
 }
 function shareApp() { const url = location.origin + "/"; const t = "WIYAK Fleet app — open this link and sign in with your phone number and PIN:\n" + url;
   if (navigator.share) navigator.share({ title: "WIYAK Fleet", text: t }).catch(() => {}); else navigator.clipboard && navigator.clipboard.writeText(t).then(() => toast("Link copied")); }
-async function signOut() { try { await api("/api/logout", { body: {} }); } catch (e) {} LOGROLE = ""; VIEW = ""; sessionStorage.removeItem("wy_view"); viewBanner(); TOKEN = ""; localStorage.removeItem("wy_tok"); ME = null; closeSheet(); start(); }
+async function signOut() { clearInterval(NTT); NOTICES = []; paintNoticeBar(); try { await api("/api/logout", { body: {} }); } catch (e) {} LOGROLE = ""; VIEW = ""; sessionStorage.removeItem("wy_view"); viewBanner(); TOKEN = ""; localStorage.removeItem("wy_tok"); ME = null; closeSheet(); start(); }
 
 /* ================= sign in ================= */
 async function start() {
@@ -282,7 +292,7 @@ async function start() {
   if (ME.user.role !== "admin") VIEW = "";
   document.getElementById("who").textContent = ME.user.name + " · " + ROLE[role()]; viewBanner();
   if (!location.hash || !allowed(page())) location.hash = "#" + TABS[role()][0][0]; else render();
-  POLL = setInterval(poll, 15000);
+  POLL = setInterval(poll, 15000); clearInterval(NTT); NTT = setInterval(checkNotices, 60000); setTimeout(checkNotices, 1200);
 }
 const RSEL = [["driver", "car", "Driver", "Car checks, reports, km", ""], ["pumc", "park", "PUMC", "Foreman: reports & cars", ""],
   ["garage", "wrench", "Garage", "Receive & repair cars", ""], ["admin", "chart", "Management", "Whole fleet & people", "dark"]];
@@ -300,9 +310,9 @@ const TABS = {
   driver: [["home", "home", "Home"], ["check", "car", "Car status"], ["report", "alert", "Report"], ["return", "gauge", "Return km"], ["corner", "chat", "Corner"]],
   pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["check", "search", "Check"]],
   garage: [["garage", "wrench", "Garage"], ["check", "search", "Check"]],
-  admin: [["dash", "chart", "Overview"], ["board", "board", "Board"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["contact", "phone", "Contact"], ["more", "gear", "More"]]
+  admin: [["dash", "chart", "Overview"], ["board", "board", "Board"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Notices"], ["more", "gear", "More"]]
 };
-const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: [], garage: [], admin: ["car", "km", "insp", "check", "garage", "corner", "settings"] };
+const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: [], garage: [], admin: ["car", "km", "insp", "check", "garage", "settings", "contact"] };
 const page = () => (location.hash.slice(1) || "").split("/")[0];
 const arg = () => decodeURIComponent((location.hash.slice(1) || "").split("/").slice(1).join("/"));
 const allowed = p => TABS[role()].some(t => t[0] === p) || EXTRA[role()].includes(p);
@@ -316,8 +326,8 @@ function render() {
   const p = page(); if (!allowed(p)) { location.hash = "#" + TABS[role()][0][0]; return; }
   document.getElementById("tabs").innerHTML = tabsHTML();
   const fn = { home: vHome, check: vCheck, inspect: vInspect, report: vReport, return: vReturn, mine: vMine, board: vBoard, km: vKm, insp: vInsp,
-    fleet: vFleet, car: vCar, garage: vGarage, dash: vDash, people: vPeople, more: vMore, settings: vMore, contact: vContact, corner: vCorner }[p];
-  V.innerHTML = `<div class="loading">Loading…</div>`; fn(arg());
+    fleet: vFleet, car: vCar, garage: vGarage, dash: vDash, people: vPeople, more: vMore, settings: vMore, contact: vContact, corner: vCorner, notices: vNotices }[p];
+  V.innerHTML = `<div class="loading">Loading…</div>`; fn(arg()); paintNoticeBar();
 }
 async function poll() {
   if (document.hidden || document.getElementById("sheet") || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) return;
@@ -355,7 +365,7 @@ function vHome() {
    <div class="tiles">
     <a class="tile" href="#check"><i>${ic("car")}</i><b>Car status</b><span>Check the plate, then photos, video & km</span></a>
     <a class="tile" href="#report"><i>${ic("alert")}</i><b>Report a problem</b><span>Fault, accident, puncture, fuel</span></a>
-    <a class="tile" href="#return"><i>${ic("gauge")}</i><b>Returned car KM</b><span>End of shift, no queue</span></a>
+    <a class="tile" href="#return"><i>${ic("gauge")}</i><b>Return km</b><span>End of shift, no queue</span></a>
     <a class="tile" href="#mine"><i>${ic("list")}</i><b>Today's submissions</b><div class="mini" id="minitoday"><span><i class="d"></i>Car checks</span><span><i class="d"></i>Complaints</span><span><i class="d"></i>Return km</span></div></a>
     <a class="tile wide" href="#corner"><i>${ic("chat")}</i><b>Drivers Corner</b><span>Share the day, a good joke, and connect with other drivers</span></a>
    </div>
@@ -476,7 +486,7 @@ async function sendReport(f) {
   } catch (e) { er.textContent = e.message; b.disabled = false; b.textContent = "Send report to PUMC"; }
 }
 function vReturn(p) {
-  V.innerHTML = `<h2>Returned car KM</h2><div class="card"><form onsubmit="event.preventDefault();sendReturn(this)">
+  V.innerHTML = `<h2>Return km</h2><div class="card"><form onsubmit="event.preventDefault();sendReturn(this)">
    ${plateBox("plate", p)}
    <label class="f">Shift<select name="shift">${ME.shifts.map(s => `<option${localStorage.getItem("wy_shift") === s ? " selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
    <label class="f">Kilometres on the dashboard now<input name="km" type="number" inputmode="numeric" min="1" required placeholder="e.g. 48215" style="font-size:22px;font-weight:800"></label>
@@ -508,7 +518,7 @@ async function vMine() {
      <div class="card">
       <div class="done">${tk(t.insp)}<div class="grow"><b>Car checks</b><div class="small muted">${t.insp ? `Completed · ${plate(t.insp.plate)} · ${tm(t.insp.created)} · ${t.insp.km ? t.insp.km.toLocaleString() + " km" : ""}${t.insp.photos ? ` · ${t.insp.photos} photo${t.insp.photos > 1 ? "s" : ""}` : ""}${t.insp.video ? " · video" : ""}` : `Not done yet. <a href="#check">Check your car</a>`}</div>${t.insp && !t.insp.purged ? thumbs("insp", t.insp.id, t.insp.photos, t.insp.video) : ""}</div></div>
       <div class="done">${tk(true)}<div class="grow"><b>Complaints</b><div class="small muted">${t.reps.length ? t.reps.map(r => `${esc((ME.cats[r.cat] || {}).label || r.cat)} · ${plate(r.plate)} · ${tm(r.created)}${r.ack_at ? " · seen by PUMC" : " · waiting for PUMC"}`).join("<br>") : "No complaints reported"}</div></div></div>
-      <div class="done">${tk(t.ret)}<div class="grow"><b>Returned car KM</b><div class="small muted">${t.ret ? `<b style="color:var(--ink);font-size:15px">${t.ret.km.toLocaleString()} km</b> · ${plate(t.ret.plate)} · ${tm(t.ret.created)}` : `Not yet. <a href="#return">Enter at end of shift</a>`}</div></div></div>
+      <div class="done">${tk(t.ret)}<div class="grow"><b>Return km</b><div class="small muted">${t.ret ? `<b style="color:var(--ink);font-size:15px">${t.ret.km.toLocaleString()} km</b> · ${plate(t.ret.plate)} · ${tm(t.ret.created)}` : `Not yet. <a href="#return">Enter at end of shift</a>`}</div></div></div>
      </div>
      ${earlier.length ? `<h3>Earlier</h3><div class="card">${earlier.map(x => `<div class="item"><div class="grow small">${x.h}<div class="tiny muted">${ago(x.t)}</div></div></div>`).join("")}</div>` : ""}`;
   } catch (e) { V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
@@ -607,11 +617,11 @@ async function vFleet() {
 function fleetList() {
   const q = (document.getElementById("fq").value || "").toUpperCase().replace(/[\s\-\/\.]/g, "");
   const L = CACHE.cars.filter(c => (!FFILTER || c.status === FFILTER) && (!q || (c.plate + c.model).toUpperCase().replace(/[\s\-\/\.]/g, "").includes(q)));
-  document.getElementById("flist").innerHTML = L.length ? L.slice(0, 300).map(c => `<a class="item" style="text-decoration:none;color:inherit" href="#car/${c.id}"><div class="grow">${plate(c.plate)} <span class="small muted">${esc(c.model || "")}</span>${c.last_km ? `<div class="tiny muted">${c.last_km.toLocaleString()} km</div>` : ""}</div>${badge(c.status)}</a>`).join("")
+  document.getElementById("flist").innerHTML = L.length ? L.slice(0, 300).map(c => `<a class="item" style="text-decoration:none;color:inherit" href="#car/${c.id}"><div class="grow">${plate(c.plate)} <span class="small muted">${esc(c.model || "")}</span>${c.last_km ? `<div class="tiny muted">${c.last_km.toLocaleString()} km</div>` : ""}${c.risk ? `<div style="margin-top:4px">${riskTag(c.risk)}</div>` : ""}</div>${badge(c.status)}</a>`).join("")
     : `<p class="muted small" style="margin:0">${CACHE.cars.length ? "No cars match." : "No cars yet." + (role() === "admin" ? " Tap “Add cars” to add your fleet." : "")}</p>`;
 }
 function addCars() {
-  const box = sheet(`<b>Add cars</b><p class="small muted">One car per line: plate, then a comma, then the model (optional). You can paste a whole list from a spreadsheet.</p>
+  const box = sheet(`<b>Add cars</b><p class="small muted">One car per line: plate, then a comma, then the model (optional). From a spreadsheet: select the plate and model columns, copy, and paste here. Cars already in the fleet are skipped.</p>
    <textarea id="clist" rows="8" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:15px" placeholder="12 34567, Toyota Camry 2024&#10;12 34568, Hyundai Sonata"></textarea>
    <p class="err" id="cerr"></p><button class="btn full" id="cgo">Add to fleet</button><button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Cancel</button>`);
   box.querySelector("#cgo").onclick = async e => { e.target.disabled = true;
@@ -624,6 +634,7 @@ async function vCar(id) {
     const tl = j.events.map(e => `<div class="ev" style="--c:${(ST[e.status] || ST.fit)[1]}"><b class="small">${esc(e.action)}</b><div class="tiny muted">${esc(e.name)}${e.role ? " · " + ROLE[e.role] : ""} · ${ago(e.created)}</div>${e.note ? `<div class="small">${esc(e.note)}</div>` : ""}${e.audio ? audioTag(`ev/${e.id}/a`) : ""}</div>`).join("");
     V.innerHTML = `<a href="javascript:history.back()" class="small" style="text-decoration:none">‹ Back</a>
      <div class="big-status" style="--c:${s[1]};margin-top:8px">${plate(c.plate)}<b>${s[2]} ${esc(s[0])}</b>${c.model ? `<div class="small">${esc(c.model)}</div>` : ""}${c.last_km ? `<div class="small">Last km: ${c.last_km.toLocaleString()}</div>` : ""}</div>
+     ${j.risk && (j.risk.r30 || j.risk.g90) ? `<div class="card" style="margin-top:12px;border-left:4px solid ${j.risk.level === "high" ? "var(--red)" : j.risk.level ? "var(--gold)" : "var(--line)"}"><div class="row" style="justify-content:space-between"><b>Repeat problems</b>${riskTag(j.risk)}</div><div class="small muted" style="margin-top:4px">${riskLine(j.risk)}</div></div>` : ""}
      ${actBtns(c) ? `<div class="card" style="margin-top:12px"><div class="row">${actBtns(c)}</div></div>` : ""}
      ${j.reports.filter(r => r.open).map(repCard).join("")}
      <h3>History</h3><div class="card timeline">${tl || `<p class="small muted" style="margin:0">No history yet.</p>`}</div>
@@ -648,9 +659,16 @@ async function vDash(_, quiet) {
      <div class="card" style="padding:12px"><div class="small muted" style="margin-bottom:6px">${out} car${out === 1 ? "" : "s"} off the road</div>
       <div style="display:flex;height:12px;border-radius:8px;overflow:hidden;background:#eef1f7">${["fit", "reported", "acknowledged", "pumc_hold", "sent_garage", "in_garage", "returned"].map(s => n(s) ? `<div style="flex:${n(s)};background:${ST[s][1]}"></div>` : "").join("")}</div></div>
      <div class="tiles">${t("reported", "Reported")}${t("acknowledged", "PUMC notified")}${t("pumc_hold", "At PUMC, awaiting")}${t("sent_garage", "Sent to garage")}${t("in_garage", "In garage")}${t("returned", "Back from garage")}</div>
+     ${riskHTML(j.risk)}
      <h3>Today</h3><div class="tiles"><a class="stat" href="#board"><b>${j.today.reports}</b><span>Reports</span></a><a class="stat" href="#insp"><b>${j.today.inspections}</b><span>Inspections</span></a><a class="stat" href="#km"><b>${j.today.returns}</b><span>Cars returned</span></a><a class="stat" href="#km"><b>${(j.today.km || 0).toLocaleString()}</b><span>Km driven</span></a></div>
      <h3>Latest activity</h3><div class="card timeline">${j.events.map(e => `<div class="ev" style="--c:${(ST[e.status] || ST.fit)[1]}"><b class="small">${esc(e.plate)} · ${esc(e.action)}</b><div class="tiny muted">${esc(e.name)} · ${ago(e.created)}</div>${e.note ? `<div class="small">${esc(e.note)}</div>` : ""}${e.audio ? `<div class="tiny" style="color:var(--blue)">Voice note · open the car to listen</div>` : ""}</div>`).join("") || `<p class="small muted" style="margin:0">Nothing yet.</p>`}</div>`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
+}
+const riskLine = r => `${r.r30} report${r.r30 === 1 ? "" : "s"} in 30 days · ${r.g90} garage visit${r.g90 === 1 ? "" : "s"} in 90 days${r.top && r.top.length ? " · mostly " + r.top.map(t => esc(t.label.split(" (")[0])).join(", ") : ""}`;
+const riskTag = r => r && r.level ? `<span class="badge" style="--c:${r.level === "high" ? "var(--red)" : "var(--gold)"}">${r.level === "high" ? "High risk" : "Watch"}</span>` : "";
+function riskHTML(L) {
+  return `<h3>Cars to watch (${(L || []).length})</h3><div class="card">${L && L.length ? L.map(c => `<a class="item" style="text-decoration:none;color:inherit" href="#car/${c.id}"><div class="grow">${plate(c.plate)} <span class="small muted">${esc(c.model || "")}</span><div class="small muted" style="margin-top:4px">${riskLine(c)}</div></div>${riskTag(c)}</a>`).join("")
+    : `<p class="small muted" style="margin:0">No repeat problems. A car appears here after 2+ reports in 30 days or 2+ garage visits in 90 days (High risk at 3+).</p>`}</div>`;
 }
 async function vPeople() {
   try { const j = await api("/api/users"); CACHE.users = j.users;
@@ -678,11 +696,103 @@ function vMore() {
     <button class="btn" style="margin-top:8px" onclick="saveShifts(this)">Save shifts</button></div>
    <div class="card"><b>Contact numbers for drivers</b><p class="small muted">Shown on the drivers' Contact page. One per line: name, then the number.</p><textarea id="contacts" rows="4" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:15px" placeholder="PUMC office, +965 5xxx xxxx&#10;Fleet supervisor, +965 6xxx xxxx">${esc((ME.contacts || []).map(c => c.name + ", " + c.phone).join("\n"))}</textarea>
     <button class="btn" style="margin-top:8px" onclick="saveContacts(this)">Save contacts</button></div>
-   <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#corner">Drivers Corner</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
+   <div class="card" id="feedcard"><b>Connect the foreman's spreadsheet</b><p class="small muted">Live links the spreadsheet can read. Keep them private: anyone with a link can see the data.</p><div id="feedlinks" class="small muted">Loading…</div></div>
+   <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
    <div class="card"><b>Invite people</b><p class="small muted">Add each person under People with their phone number, role and a PIN. Then send them the app link.</p><button class="btn ghost" onclick="shareApp()">Share the app link</button></div>`;
+  loadFeed();
 }
+async function loadFeed(renew) {
+  const box = document.getElementById("feedlinks"); if (!box) return;
+  try { const j = await api("/api/feed", renew ? { body: { renew: 1 } } : {}), base = location.origin + "/feed/" + j.key;
+    const L = [["Today's return km", base + "/km.csv"], ["Return km, last 7 days", base + "/km.csv?days=7"], ["Fleet status & risk", base + "/fleet.csv"], ["Today's car checks", base + "/checks.csv"]];
+    box.innerHTML = L.map(([t, u]) => `<div style="margin:10px 0"><b style="color:var(--ink)">${t}</b><div class="row" style="margin-top:4px;flex-wrap:nowrap"><input readonly value="${esc(u)}" style="flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px"><button class="btn sm" onclick="copyTxt('=IMPORTDATA(&quot;${esc(u)}&quot;)')">Copy for Sheets</button></div></div>`).join("") +
+      `<p style="margin:10px 0 4px"><b style="color:var(--ink)">Google Sheets:</b> tap “Copy for Sheets”, then paste into cell A1 of a new tab. It refreshes by itself about every hour.<br><b style="color:var(--ink)">Excel:</b> Data › From Web › paste the link.</p>
+      <button class="btn ghost sm" onclick="if(confirm('Make new links? The old links will stop working.'))loadFeed(1)">Make new links</button>`;
+  } catch (e) { box.textContent = e.message; }
+}
+function copyTxt(t) { const d = document.createElement("textarea"); d.innerHTML = t; const v = d.value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast("Copied. Paste it into cell A1."), () => prompt("Copy this:", v)); }
 async function saveContacts(b) { b.disabled = true; try { const j = await api("/api/settings", { body: { contacts: document.getElementById("contacts").value } }); ME.contacts = j.contacts; document.getElementById("contacts").value = j.contacts.map(c => c.name + ", " + c.phone).join("\n"); toast(`Saved ${j.contacts.length} contact${j.contacts.length === 1 ? "" : "s"} ✓`); } catch (e) { toast(e.message); } b.disabled = false; }
+setTimeout(() => {}, 0);
 async function saveShifts(b) { b.disabled = true; try { const j = await api("/api/settings", { body: { shifts: document.getElementById("shifts").value.split("\n") } }); ME.shifts = j.shifts; toast("Shifts saved ✓"); } catch (e) { toast(e.message); } b.disabled = false; }
+
+/* ================= announcements ================= */
+let NOTICES = [], NTT = null, SPEAK = localStorage.getItem("wy_speak") !== "off";
+const NT_PAGES = ["home", "board", "garage", "km", "insp", "check"];
+function say(text) { try { if (!SPEAK || !window.speechSynthesis) return; speechSynthesis.cancel(); const m = new SpeechSynthesisUtterance(text); m.lang = "en-US"; m.rate = .95; speechSynthesis.speak(m); } catch (e) {} }
+async function checkNotices() {
+  if (!ME || ME.user.role === "admin" || document.hidden) return;
+  try { NOTICES = (await api("/api/notices")).notices; } catch (e) { return; }
+  paintNoticeBar();
+  if (document.getElementById("sheet")) return;
+  const due = NOTICES.find(n => { if (n.ack_at) return false; const last = +localStorage.getItem("wy_nt_" + n.id) || 0;
+    return !last || (n.important && Date.now() - last > n.remind_min * 60000); });
+  if (due) showNotice(due.id, true);
+}
+function paintNoticeBar() {
+  const bar = document.getElementById("ntbar"); if (!bar) return;
+  if (!ME || ME.user.role === "admin" || !NT_PAGES.includes(page())) { bar.innerHTML = ""; return; }
+  bar.innerHTML = NOTICES.map(n => `<div class="nt ${n.important ? "imp" : ""}" onclick="showNotice(${n.id})"><i>${ic("megaphone")}</i><div class="grow"><div class="t">${n.ack_at ? "" : "● "}${esc(n.title)}</div><div class="b">${esc(n.body || (n.audio ? "Voice message" : ""))}</div></div>${n.important ? `<span class="ntag imp">Important</span>` : ""}</div>`).join("");
+}
+function showNotice(id, auto) {
+  const n = NOTICES.find(x => x.id === id); if (!n) return;
+  localStorage.setItem("wy_nt_" + n.id, Date.now());
+  sheet(`<div class="ntpop"><span class="ntag ${n.important ? "imp" : ""}">${n.important ? "Important message" : "Message from management"}</span>
+    <h2>${esc(n.title)}</h2>${n.body ? `<div class="body">${esc(n.body)}</div>` : ""}${n.audio ? `<div class="vnote"><b class="small">Voice message</b>${audioTag(`nt/${n.id}/a`)}</div>` : ""}
+    <p class="small muted">From ${esc(n.by_name)} · ${ago(n.created)}</p>
+    <div class="row" style="margin-bottom:10px">${n.body || n.title ? `<button class="btn ghost sm" onclick="say(${esc(JSON.stringify(n.title + ". " + (n.body || "")))})">${ic("speaker")} Read aloud</button>` : ""}</div>
+    ${n.ack_at ? `<button class="btn ghost full" onclick="closeSheet()">Close</button>` : `<button class="btn full" onclick="ackNotice(${n.id})">${ic("check")} Got it</button>${n.important ? `<button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Remind me later</button>` : ""}`}</div>`);
+  if (auto) { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); say(`Hi ${ME.user.name.split(" ")[0]}, you have ${n.important ? "an important" : "a new"} message from WIYAK management.`); }
+}
+async function ackNotice(id) { try { await api("/api/notices/ack", { body: { id } }); const n = NOTICES.find(x => x.id === id); if (n) n.ack_at = Date.now(); closeSheet(); paintNoticeBar(); toast("Thank you ✓"); setTimeout(checkNotices, 800); } catch (e) { toast(e.message); } }
+
+async function vNotices() {
+  V.innerHTML = `<h2>Announcements</h2><p class="small muted" style="margin:-8px 2px 12px">Send one message to everyone. It pops up on their phones and stays pinned until it expires.</p>
+   <div class="card"><form id="ntf" onsubmit="event.preventDefault();sendNotice(this)">
+    <label class="f">Title<input name="title" maxlength="80" placeholder="e.g. New fuel card procedure"></label>
+    <label class="f">Message<textarea name="body" rows="5" maxlength="1500" placeholder="Write the full message here"></textarea></label>
+    <div class="small" style="font-weight:500;color:var(--muted);margin:-4px 0 6px">Voice message (optional, any language)</div>${voiceBox()}
+    <div class="small" style="font-weight:500;color:var(--muted);margin-bottom:6px">Send to</div>
+    <div class="chips aud" style="margin-bottom:14px">${[["all", "Everyone"], ["driver", "Drivers"], ["pumc", "PUMC"], ["garage", "Garage"]].map(([k, l], i) => `<button type="button" class="chip ${i ? "" : "on"}" data-v="${k}" onclick="pickChip(this)">${l}</button>`).join("")}</div>
+    <div class="small" style="font-weight:500;color:var(--muted);margin-bottom:6px">How should it show?</div>
+    <div class="chips imp" style="margin-bottom:6px"><button type="button" class="chip on" data-v="0" onclick="pickChip(this);document.getElementById('remrow').hidden=true">Normal: pops up once</button><button type="button" class="chip" data-v="1" onclick="pickChip(this);document.getElementById('remrow').hidden=false">Important: keeps popping up until read</button></div>
+    <label class="f" id="remrow" hidden style="margin-top:10px">Remind every<select name="remind"><option value="60">1 hour</option><option value="120" selected>2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+    <label class="f" style="margin-top:10px">Keep showing for<select name="days"><option value="1">1 day</option><option value="3" selected>3 days</option><option value="7">1 week</option><option value="30">1 month</option></select></label>
+    <p class="err"></p><button class="btn full">${ic("send")} Send announcement</button></form></div>
+   <h3>Sent</h3><div id="sentlist"><div class="loading">Loading…</div></div>`;
+  loadSent();
+}
+function pickChip(b) { b.parentNode.querySelectorAll(".chip").forEach(x => x.classList.remove("on")); b.classList.add("on"); }
+const AUD = { all: "Everyone", driver: "Drivers", pumc: "PUMC", garage: "Garage" };
+async function loadSent() {
+  const box = document.getElementById("sentlist"); if (!box) return;
+  try { const j = await api("/api/notices/sent");
+    box.innerHTML = j.notices.length ? j.notices.map(n => `<div class="card"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="color:var(--blue)">${esc(n.title)}</b>${n.important ? `<span class="ntag imp">Important</span>` : ""}</div>
+      ${n.body ? `<div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(n.body.length > 160 ? n.body.slice(0, 160) + "…" : n.body)}</div>` : ""}${n.audio ? audioTag(`nt/${n.id}/a`) : ""}
+      <div class="small muted" style="margin-top:8px">To ${AUD[n.audience]} · ${ago(n.created)} · ${n.live ? `showing until ${new Date(n.expires).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "ended"}</div>
+      <div class="small" style="margin-top:6px"><b>Read by ${n.read} of ${n.recipients}</b></div><div class="bar"><div style="width:${n.recipients ? Math.round(n.read / n.recipients * 100) : 0}%"></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn ghost sm" onclick="whoRead(${n.id})">Who has read it</button>${n.live ? `<button class="btn ghost sm" onclick="endNotice(${n.id})">End now</button>` : ""}</div></div>`).join("")
+      : `<div class="card"><p class="small muted" style="margin:0">No announcements yet.</p></div>`;
+  } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+async function sendNotice(f) {
+  const el = n => f.elements.namedItem(n), er = f.querySelector(".err"), b = f.querySelector("button.btn.full"); er.textContent = "";
+  const aud = f.querySelector(".aud .chip.on").dataset.v, imp = f.querySelector(".imp .chip.on").dataset.v === "1";
+  b.disabled = true; const voice = await voiceOf(f);
+  if (!el("title").value.trim() && !el("body").value.trim() && !voice) { er.textContent = "Write a message or record a voice note."; b.disabled = false; return; }
+  try { const j = await api("/api/notices", { body: { title: el("title").value, body: el("body").value, audience: aud, important: imp, remind: el("remind").value, days: el("days").value, voice: !!voice } });
+    if (voice) { try { await upload(`/api/media?kind=nt&id=${j.id}&n=0`, voice); } catch (e) { toast("Sent, but the voice message didn't upload."); } }
+    toast(`Sent to ${AUD[aud]} ✓`); vNotices();
+  } catch (e) { er.textContent = e.message; b.disabled = false; }
+}
+async function whoRead(id) {
+  try { const j = await api("/api/notices/who?id=" + id), no = j.people.filter(x => !x.ack_at), yes = j.people.filter(x => x.ack_at);
+    sheet(`<b>${esc(j.notice.title)}</b><p class="small muted">Read by ${yes.length} of ${j.people.length}</p>
+      <h3>Not read yet (${no.length})</h3>${no.map(x => `<div class="contact"><div class="grow"><b>${esc(x.name)}</b><div class="small muted">${ROLE[x.role]} · ${esc(x.phone)}</div></div>${callBtns(x.phone, "Hello " + x.name.split(" ")[0] + ", please open the WIYAK Fleet app and read the latest message from management.")}</div>`).join("") || `<p class="small muted">Everyone has read it.</p>`}
+      <h3>Read (${yes.length})</h3>${yes.map(x => `<div class="contact"><div class="grow"><b>${esc(x.name)}</b><div class="small muted">${ROLE[x.role]} · ${ago(x.ack_at)}</div></div></div>`).join("") || `<p class="small muted">Nobody yet.</p>`}
+      <button class="btn ghost full" style="margin-top:12px" onclick="closeSheet()">Close</button>`);
+  } catch (e) { toast(e.message); }
+}
+async function endNotice(id) { if (!confirm("Stop showing this announcement?")) return; try { await api("/api/notices/end", { body: { id } }); loadSent(); } catch (e) { toast(e.message); } }
 
 /* ================= contact ================= */
 async function vContact() {
@@ -713,12 +823,13 @@ function chatHTML(m, prev) {
 function chatPaint(stick) {
   const box = document.getElementById("chatbox"); if (!box) return;
   const L = CHAT.filter(m => !m.deleted);
-  box.innerHTML = L.length ? L.map((m, i) => chatHTML(m, L[i - 1])).join("") : `<div class="card" style="text-align:center"><div style="font-size:40px"></div><b>Welcome to Drivers Corner</b><p class="small muted">Say hello, share how the day went, or drop a good joke. Keep it friendly and respectful.</p></div>`;
+  box.innerHTML = L.length ? L.map((m, i) => chatHTML(m, L[i - 1])).join("") : `<div class="card" style="text-align:center"><div style="font-size:40px"></div><b>Welcome to Drivers Corner</b><p class="small muted">Say hello, share how the day went, or drop a good joke. Friendly and respectful, always.</p></div>`;
   if (stick) window.scrollTo(0, document.body.scrollHeight);
 }
 async function vCorner() {
-  V.innerHTML = `<h2 style="margin-bottom:4px">Drivers Corner</h2><p class="small muted" style="margin:0 2px 10px">Share the day, a good joke, and connect. Up to 10 messages a day, 50 words each. Management can see this space.</p>
-    <div id="older"></div><div class="chatwrap" id="chatbox"><div class="loading">Loading…</div></div><div style="height:80px"></div>
+  if (ME.user.role !== "driver") { V.innerHTML = `<h2>Drivers Corner</h2><div class="card"><p style="margin:0">Drivers Corner is private to drivers, so management can't open it, even in test mode.</p></div>`; return; }
+  V.innerHTML = `<h2 style="margin-bottom:4px">Drivers Corner</h2><p class="small muted" style="margin:0 2px 10px">A space just for drivers: share the day, a good joke, and ease the stress.</p>
+    <div class="notice small" style="margin-bottom:10px"><b>Corner rules:</b> keep it friendly and respectful, no insults, politics or religion arguments. Up to 10 messages a day, 50 words each.</div><div id="older"></div><div class="chatwrap" id="chatbox"><div class="loading">Loading…</div></div><div style="height:80px"></div>
     <div class="composer"><form onsubmit="event.preventDefault();chatSend(this)"><input type="file" accept="image/*" hidden onchange="chatPhoto(this)"><button type="button" class="ib" onclick="this.form.querySelector('input[type=file]').click()" title="Photo">${ic("camera")}</button>
       <textarea name="t" rows="1" maxlength="400" placeholder="Message…" oninput="chatType(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&matchMedia('(pointer:fine)').matches){event.preventDefault();chatSend(this.form)}"></textarea><button class="ib send" title="Send">${ic("send")}</button></form><div class="wc" id="wc"></div></div>`;
   try { const j = await api("/api/chat"); CHAT = j.messages; CHATLAST = CHAT.length ? CHAT[CHAT.length - 1].id : 0; CHATLEFT = j.left; chatType();
