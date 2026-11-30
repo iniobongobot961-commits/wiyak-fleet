@@ -425,7 +425,11 @@ export default {
       try { return await api(req, env, url); }
       catch (e) { return json({ error: e instanceof E ? e.message : "Something went wrong. Please try again." }, e instanceof E ? e.status : 500); }
     }
-    return env.ASSETS ? env.ASSETS.fetch(req) : new Response("Not found", { status: 404 });
+    if (!env.ASSETS) return new Response("Not found", { status: 404 });
+    const r = await env.ASSETS.fetch(req), t = r.headers.get("Content-Type") || "";
+    if (!/text\/html|javascript|manifest/.test(t) && !/\.(js|webmanifest)$/.test(url.pathname)) return r;
+    const h = new Headers(r.headers); h.set("Cache-Control", "no-cache, must-revalidate");   // always check for a newer version of the app
+    return new Response(r.body, { status: r.status, headers: h });
   },
   async scheduled(event, env, ctx) { ctx.waitUntil(cleanup(env)); }
 };
