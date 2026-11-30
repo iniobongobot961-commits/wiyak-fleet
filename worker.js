@@ -5,6 +5,8 @@
 const INSPECTION_KEEP_DAYS = 30;   // morning-inspection photos/videos are deleted after this many days (report photos are kept)
 const PHOTO_MAX = 1_600_000, VIDEO_MAX = 30 * 1048576, VIDEO_SEC = 60, AUDIO_MAX = 4 * 1048576;   // voice notes: up to 60 s
 const DEFAULT_SHIFTS = ["5:00 AM", "10:00 AM", "12:00 PM"];
+const DEFAULT_CONTACTS = [{ name: "Riyad Abubacker (Management)", phone: "+96556647324" }, { name: "Enoch (Management)", phone: "+96555177826" },
+  { name: "Asif (Management)", phone: "+96551690379" }, { name: "Solo (Management)", phone: "+96541017319" }];
 const ROLES = ["driver", "pumc", "garage", "admin"];
 const ROLE_LABEL = { driver: "Driver", pumc: "PUMC", garage: "Garage", admin: "Management" };
 const CHAT_MAX = 400, CHAT_WORDS = 50, CHAT_DAILY = 10;   // Drivers Corner: per message / per driver per day (management unlimited)
@@ -64,6 +66,8 @@ function setup(env) {
     `CREATE INDEX IF NOT EXISTS ix_ret ON returns(day)`,
     `CREATE INDEX IF NOT EXISTS ix_ins ON inspections(day)`,
     `CREATE INDEX IF NOT EXISTS ix_ev ON events(car_id, created)`,
+    `CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, by_name TEXT, title TEXT, body TEXT, audience TEXT, important INTEGER DEFAULT 0, remind_min INTEGER DEFAULT 0, audio INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created INTEGER, expires INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS notice_reads(notice_id INTEGER, uid INTEGER, ack_at INTEGER, PRIMARY KEY(notice_id, uid))`,
     `CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`
   ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0"]
       .map(q => env.DB.prepare(q).run().catch(() => {}))))
@@ -90,6 +94,53 @@ async function logEvent(env, car, u, action, status, note) {
 async function setStatus(env, car, status, u, action, note) {
   await run(env, "UPDATE cars SET status=?, updated=? WHERE id=?", status, now(), car.id);
   return logEvent(env, car, u, action, status, note);
+}
+
+/* high-risk cars: many reports in 30 days or many garage visits in 90 days (low fuel doesn't count) */
+const RISK = { high: { r30: 3, g90: 3 }, watch: { r30: 2, g90: 2 } };
+async function riskMap(env) {
+  const [reps, gar] = await Promise.all([
+    all(env, "SELECT car_id, cat FROM reports WHERE created>? AND cat<>'fuel'", now() - 30 * 864e5),
+    all(env, "SELECT car_id, COUNT(*) n FROM events WHERE status='sent_garage' AND created>? GROUP BY car_id", now() - 90 * 864e5)]);
+  const m = {};
+  for (const r of reps) { const x = m[r.car_id] ||= { r30: 0, g90: 0, cats: {} }; x.r30++; x.cats[r.cat] = (x.cats[r.cat] || 0) + 1; }
+  for (const g of gar) (m[g.car_id] ||= { r30: 0, g90: 0, cats: {} }).g90 = g.n;
+  for (const id in m) { const x = m[id]; x.level = x.r30 >= RISK.high.r30 || x.g90 >= RISK.high.g90 ? "high" : x.r30 >= RISK.watch.r30 || x.g90 >= RISK.watch.g90 ? "watch" : "";
+    x.top = Object.entries(x.cats).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => ({ cat: k, label: (CATS[k] || CATS.other).label, n })); delete x.cats; }
+  return m;
+}
+async function feedKey(env, renew) {
+  let k = renew ? null : await getSetting(env, "feed_key", null);
+  if (!k) { k = rand(16); await run(env, "INSERT INTO settings(k,v) VALUES('feed_key',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", JSON.stringify(k)); }
+  return k;
+}
+const csvOut = (head, rows, name) => new Response("\uFEFF" + [head.join(","), ...rows.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))].join("\n"),
+  { headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", ...(name ? { "Content-Disposition": `attachment; filename="${name}"` } : {}) } });
+const kwTime = t => new Date(t + 3 * 3600e3).toISOString().slice(11, 16);
+
+/* live spreadsheet links (secret key in the address, no sign-in): used by Google Sheets =IMPORTDATA() or Excel "From Web" */
+async function feed(env, url) {
+  await setup(env);
+  const [, , key, file] = url.pathname.split("/");
+  const k = await getSetting(env, "feed_key", null);
+  if (!k || key !== k) return new Response("Not found", { status: 404 });
+  if (file === "km.csv") {
+    const days = Math.max(1, Math.min(62, +url.searchParams.get("days") || 1)), from = kwDay(now() - (days - 1) * 864e5);
+    const rows = await all(env, "SELECT * FROM returns WHERE day>=? ORDER BY day, created", from);
+    return csvOut(["Date", "Time", "Plate", "Driver", "Shift", "Km", "Previous km", "Distance", "Note"], rows.map(r => [r.day, kwTime(r.created), r.plate, r.name, r.shift, r.km, r.prev_km, r.prev_km ? r.km - r.prev_km : "", r.note]));
+  }
+  if (file === "checks.csv") {
+    const days = Math.max(1, Math.min(62, +url.searchParams.get("days") || 1)), from = kwDay(now() - (days - 1) * 864e5);
+    const rows = await all(env, "SELECT * FROM inspections WHERE day>=? ORDER BY day, created", from);
+    return csvOut(["Date", "Time", "Plate", "Driver", "Shift", "Start km", "Issues ticked", "Photos", "Video"], rows.map(r => { const ch = JSON.parse(r.checks || "{}");
+      return [r.day, kwTime(r.created), r.plate, r.name, r.shift, r.km, Object.keys(ch).filter(x => ch[x] === "issue").join(" "), r.photos, r.video ? "yes" : ""]; }));
+  }
+  if (file === "fleet.csv") {
+    const [cars, risk] = await Promise.all([all(env, "SELECT * FROM cars WHERE status<>'retired' ORDER BY plate"), riskMap(env)]);
+    return csvOut(["Plate", "Model", "Status", "Safe to drive", "Last km", "Reports (30 days)", "Garage visits (90 days)", "Risk", "Last update"],
+      cars.map(c => { const r = risk[c.id] || {}; return [c.plate, c.model, STATUS[c.status], c.status === "fit" ? "YES" : "NO", c.last_km, r.r30 || 0, r.g90 || 0, r.level === "high" ? "HIGH" : r.level === "watch" ? "Watch" : "", c.updated ? kwDay(c.updated) + " " + kwTime(c.updated) : ""]; }));
+  }
+  return new Response("Not found", { status: 404 });
 }
 
 async function serveMedia(req, env, key) {
@@ -140,21 +191,21 @@ async function api(req, env, url) {
   if (p === "/api/logout" && POST) { if (u) await run(env, "DELETE FROM sessions WHERE token=?", u.token); return json({ ok: true }); }
   if (p === "/api/me") {
     need(u);
-    return json({ user: pubUser(u), shifts: await getSetting(env, "shifts", DEFAULT_SHIFTS), contacts: await getSetting(env, "contacts", []), cats: CATS, statuses: STATUS, today: kwDay() });
+    return json({ user: pubUser(u), shifts: await getSetting(env, "shifts", DEFAULT_SHIFTS), contacts: await getSetting(env, "contacts", DEFAULT_CONTACTS), cats: CATS, statuses: STATUS, today: kwDay() });
   }
 
   /* ---------- media ---------- */
   if (p === "/api/media" && POST) {
     need(u);
     const kind = q.get("kind"), id = +q.get("id") || 0, n = Math.max(0, Math.min(6, +q.get("n") || 0));
-    const table = { rep: "reports", insp: "inspections", ret: "returns", chat: "chat", ev: "events" }[kind]; if (!table) throw new E("Unknown upload");
+    const table = { rep: "reports", insp: "inspections", ret: "returns", chat: "chat", ev: "events", nt: "notices" }[kind]; if (!table) throw new E("Unknown upload");
     const row = await one(env, `SELECT * FROM ${table} WHERE id=?`, id);
     if (!row || (row.uid !== u.id && u.role !== "admin")) throw new E("Not found", 404);
     const type = (req.headers.get("Content-Type") || "").split(";")[0].toLowerCase(), len = +req.headers.get("Content-Length") || 0;
     const isVideo = type.startsWith("video/"), isAudio = type.startsWith("audio/");
     if (!len) throw new E("Upload failed. Please try again.");
-    if (isAudio || kind === "ev") {
-      if (!isAudio || !["rep", "ev"].includes(kind)) throw new E("Voice notes can be added to reports and PUMC/garage updates.");
+    if (isAudio || kind === "ev" || kind === "nt") {
+      if (!isAudio || !["rep", "ev", "nt"].includes(kind)) throw new E("Voice notes can be added to reports and PUMC/garage updates.");
       if (len > AUDIO_MAX) throw new E("The voice note is too long (max 60 seconds).", 413);
       await env.MEDIA.put(`${kind}/${id}/a`, req.body, { httpMetadata: { contentType: type } });
       await run(env, `UPDATE ${table} SET audio=1 WHERE id=?`, id);
@@ -178,8 +229,9 @@ async function api(req, env, url) {
   if (p === "/api/media" && !POST) {
     need(u);
     const key = q.get("key") || "";
-    if (!/^(rep|insp|ret|chat|ev)\/\d+\/(p[0-5]|v|a)$/.test(key)) return new Response("Not found", { status: 404 });
-    if (key.startsWith("chat/")) { if (!["driver", "admin"].includes(u.role)) return new Response("Not found", { status: 404 }); }
+    if (!/^(rep|insp|ret|chat|ev|nt)\/\d+\/(p[0-5]|v|a)$/.test(key)) return new Response("Not found", { status: 404 });
+    if (key.startsWith("chat/")) { if (u.role !== "driver") return new Response("Not found", { status: 404 }); }
+    else if (key.startsWith("nt/")) { /* announcements: everyone signed in */ }
     else if (key.startsWith("ev/")) { if (u.role === "driver") return new Response("Not found", { status: 404 }); }
     else if (u.role === "driver") {   // drivers may only see their own uploads
       const [kind, id] = key.split("/"), table = { rep: "reports", insp: "inspections", ret: "returns" }[kind];
@@ -209,6 +261,7 @@ async function api(req, env, url) {
     let rows = st ? await all(env, "SELECT * FROM cars WHERE status=? ORDER BY updated DESC", st)
       : await all(env, "SELECT * FROM cars WHERE status<>'retired' ORDER BY CASE status WHEN 'fit' THEN 1 ELSE 0 END, updated DESC");
     if (ALLOW) rows = rows.filter(c => ALLOW.includes(c.status));
+    if (u.role === "admin") { const rm = await riskMap(env); rows = rows.map(c => rm[c.id] && rm[c.id].level ? { ...c, risk: rm[c.id] } : c); }
     if (rows.length) {
       const [reps, notes] = await Promise.all([all(env, "SELECT id,car_id,cat,text,drivable,photos,audio,name,created FROM reports WHERE open=1 ORDER BY id DESC LIMIT 500"),
         all(env, "SELECT id,car_id,name,role,action,note,audio,status,created FROM events WHERE created>? ORDER BY id DESC LIMIT 1500", now() - 30 * 864e5)]);
@@ -250,7 +303,7 @@ async function api(req, env, url) {
       all(env, "SELECT * FROM reports WHERE car_id=? ORDER BY id DESC LIMIT 20", c.id),
       staff ? all(env, "SELECT * FROM inspections WHERE car_id=? ORDER BY id DESC LIMIT 10", c.id) : [],
       staff ? all(env, "SELECT * FROM returns WHERE car_id=? ORDER BY id DESC LIMIT 15", c.id) : []]);
-    return json({ car: c, statusLabel: STATUS[c.status], events, reports, inspections: insp, returns: rets });
+    return json({ car: c, statusLabel: STATUS[c.status], events, reports, inspections: insp, returns: rets, risk: (await riskMap(env))[c.id] || null });
   }
 
   /* ---------- driver submissions ---------- */
@@ -342,9 +395,11 @@ async function api(req, env, url) {
       one(env, "SELECT COUNT(*) n FROM reports WHERE day=?", d), one(env, "SELECT COUNT(*) n FROM inspections WHERE day=?", d),
       one(env, "SELECT COUNT(*) n, SUM(km - COALESCE(prev_km, km)) dist FROM returns WHERE day=?", d),
       all(env, "SELECT * FROM events ORDER BY id DESC LIMIT 25")]);
-    const c = Object.fromEntries(counts.map(x => [x.status, x.n]));
+    const c = Object.fromEntries(counts.map(x => [x.status, x.n])), rm = await riskMap(env), ids = Object.keys(rm).filter(id => rm[id].level);
+    const cars = ids.length ? await all(env, `SELECT id,plate,model,status FROM cars WHERE id IN (${ids.map(() => "?").join(",")}) AND status<>'retired'`, ...ids.map(Number)) : [];
+    const risk = cars.map(x => ({ ...x, ...rm[x.id] })).sort((a, b) => (b.level === "high") - (a.level === "high") || b.r30 + b.g90 - a.r30 - a.g90);
     return json({ counts: c, total: counts.filter(x => x.status !== "retired").reduce((a, x) => a + x.n, 0),
-      today: { reports: rep.n, inspections: ins.n, returns: ret.n, km: ret.dist || 0 }, events, day: d });
+      today: { reports: rep.n, inspections: ins.n, returns: ret.n, km: ret.dist || 0 }, events, day: d, risk });
   }
   if (p === "/api/export") {
     need(u, ["pumc", "admin"]);
@@ -393,9 +448,47 @@ async function api(req, env, url) {
     return json(out);
   }
 
-  /* ---------- Drivers Corner (chat for drivers; management can read and remove posts) ---------- */
+  if (p === "/api/feed") { need(u, ["admin"]); return json({ key: await feedKey(env, POST && (await body(req)).renew) }); }
+
+  /* ---------- Announcements (management → everyone) ---------- */
+  if (p === "/api/notices" && POST) {
+    need(u, ["admin"]);
+    const b = await body(req), title = String(b.title || "").trim().slice(0, 80), text = String(b.body || "").trim().slice(0, 1500);
+    const aud = ["all", "driver", "pumc", "garage"].includes(b.audience) ? b.audience : "all";
+    if (!title && !text && !b.voice) throw new E("Write a message or record a voice note.");
+    const days = Math.max(1, Math.min(60, +b.days || 3)), remind = b.important ? Math.max(30, Math.min(1440, +b.remind || 120)) : 0;
+    const r = await run(env, "INSERT INTO notices(uid,by_name,title,body,audience,important,remind_min,created,expires) VALUES(?,?,?,?,?,?,?,?,?)",
+      u.id, u.name, title || "Message from management", text, aud, b.important ? 1 : 0, remind, now(), now() + days * 864e5);
+    return json({ id: r.meta.last_row_id });
+  }
+  if (p === "/api/notices" && !POST) {   // my active announcements
+    need(u);
+    const rows = await all(env, `SELECT n.*, r.ack_at FROM notices n LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.uid=? WHERE n.active=1 AND n.expires>? AND (n.audience='all' OR n.audience=?) ORDER BY n.id DESC LIMIT 30`, u.id, now(), u.role);
+    return json({ notices: u.role === "admin" ? [] : rows });
+  }
+  if (p === "/api/notices/ack" && POST) {
+    need(u); const b = await body(req);
+    await run(env, "INSERT INTO notice_reads(notice_id,uid,ack_at) VALUES(?,?,?) ON CONFLICT(notice_id,uid) DO UPDATE SET ack_at=excluded.ack_at", +b.id || 0, u.id, now());
+    return json({ ok: true });
+  }
+  if (p === "/api/notices/sent") {
+    need(u, ["admin"]);
+    const [rows, users, reads] = await Promise.all([all(env, "SELECT * FROM notices ORDER BY id DESC LIMIT 40"), all(env, "SELECT id,role FROM users WHERE active=1"),
+      all(env, "SELECT notice_id, COUNT(*) n FROM notice_reads GROUP BY notice_id")]);
+    const rc = Object.fromEntries(reads.map(x => [x.notice_id, x.n]));
+    return json({ notices: rows.map(n => ({ ...n, recipients: users.filter(x => x.role !== "admin" && (n.audience === "all" || n.audience === x.role)).length, read: rc[n.id] || 0, live: !!n.active && n.expires > now() })) });
+  }
+  if (p === "/api/notices/who") {
+    need(u, ["admin"]);
+    const n = await one(env, "SELECT * FROM notices WHERE id=?", +q.get("id") || 0); if (!n) throw new E("Not found", 404);
+    const people = await all(env, `SELECT us.id, us.name, us.phone, us.role, r.ack_at FROM users us LEFT JOIN notice_reads r ON r.uid=us.id AND r.notice_id=? WHERE us.active=1 AND us.role<>'admin' ${n.audience === "all" ? "" : "AND us.role=?"} ORDER BY r.ack_at IS NULL DESC, us.name`, n.id, ...(n.audience === "all" ? [] : [n.audience]));
+    return json({ notice: n, people });
+  }
+  if (p === "/api/notices/end" && POST) { need(u, ["admin"]); const b = await body(req); await run(env, "UPDATE notices SET active=0 WHERE id=?", +b.id || 0); return json({ ok: true }); }
+
+  /* ---------- Drivers Corner (drivers only) ---------- */
   if (p === "/api/chat" && !POST) {
-    need(u, ["driver", "admin"]);
+    need(u, ["driver"]);
     const after = +q.get("after") || 0, before = +q.get("before") || 0;
     const rows = after ? await all(env, "SELECT id,uid,name,role,text,photo,deleted,created FROM chat WHERE id>? ORDER BY id LIMIT 100", after)
       : (await all(env, `SELECT id,uid,name,role,text,photo,deleted,created FROM chat ${before ? "WHERE id<?" : ""} ORDER BY id DESC LIMIT 100`, ...(before ? [before] : []))).reverse();
@@ -404,7 +497,7 @@ async function api(req, env, url) {
     return json({ messages: rows.map(m => m.deleted ? { id: m.id, deleted: 1 } : m), gone, left });
   }
   if (p === "/api/chat" && POST) {
-    need(u, ["driver", "admin"]);
+    need(u, ["driver"]);
     const b = await body(req), text = String(b.text || "").trim().slice(0, CHAT_MAX);
     if (!text && !b.photo) throw new E("Type a message.");
     if ((text.match(/\S+/g) || []).length > CHAT_WORDS) throw new E(`Please keep messages to ${CHAT_WORDS} words.`);
@@ -417,9 +510,9 @@ async function api(req, env, url) {
     return json({ id: r.meta.last_row_id, left });
   }
   if (p === "/api/chat/delete" && POST) {
-    need(u, ["driver", "admin"]);
+    need(u, ["driver"]);
     const b = await body(req), m = await one(env, "SELECT * FROM chat WHERE id=?", +b.id || 0);
-    if (!m || (m.uid !== u.id && u.role !== "admin")) throw new E("Not found", 404);
+    if (!m || m.uid !== u.id) throw new E("Not found", 404);
     await run(env, "UPDATE chat SET deleted=1, text='' WHERE id=?", m.id);
     if (m.photo) await env.MEDIA.delete(`chat/${m.id}/p0`);
     return json({ ok: true });
@@ -440,6 +533,7 @@ async function cleanup(env) {
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith("/feed/")) { try { return await feed(env, url); } catch (e) { return new Response("Error", { status: 500 }); } }
     if (url.pathname.startsWith("/api/")) {
       try { return await api(req, env, url); }
       catch (e) { return json({ error: e instanceof E ? e.message : "Something went wrong. Please try again." }, e instanceof E ? e.status : 500); }
