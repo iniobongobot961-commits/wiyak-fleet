@@ -9,7 +9,10 @@ const DEFAULT_CONTACTS = [{ name: "Riyad Abubacker (Management)", phone: "+96556
   { name: "Asif (Management)", phone: "+96551690379" }, { name: "Solo (Management)", phone: "+96541017319" }];
 const ROLES = ["driver", "pumc", "garage", "admin"];
 const ROLE_LABEL = { driver: "Driver", pumc: "PUMC", garage: "Garage", admin: "Management" };
-const CHAT_MAX = 400, CHAT_WORDS = 50, CHAT_DAILY = 10;   // Drivers Corner: per message / per driver per day (management unlimited)
+const ROOM_MAX = 1500, ROOM_WORDS = 250;   // Management Room: per message
+const MOTIV_MAX = 1200;                     // Driver's Corner: longest daily motivation (characters)
+// Driver's Corner translations (Cloudflare Workers AI, model m2m100). Add more by code, e.g. ur (Urdu), bn (Bengali), ne (Nepali)
+const LANGS = { en: "English", ar: "العربية", hi: "हिन्दी", ml: "മലയാളം", ta: "தமிழ்", si: "සිංහල" };
 const dayStart = () => Date.parse(kwDay() + "T00:00:00+03:00");
 const CATS = {                       // report categories; block:false = the car stays "fit" (e.g. low fuel)
   ac: { label: "AC (smell / not cooling)", block: true }, brakes: { label: "Brakes", block: true },
@@ -68,7 +71,9 @@ function setup(env) {
     `CREATE INDEX IF NOT EXISTS ix_ev ON events(car_id, created)`,
     `CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, by_name TEXT, title TEXT, body TEXT, audience TEXT, important INTEGER DEFAULT 0, remind_min INTEGER DEFAULT 0, audio INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created INTEGER, expires INTEGER)`,
     `CREATE TABLE IF NOT EXISTS notice_reads(notice_id INTEGER, uid INTEGER, ack_at INTEGER, PRIMARY KEY(notice_id, uid))`,
-    `CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`
+    `CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS mroom(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS motiv(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, by_name TEXT, text TEXT, src TEXT, tr TEXT, deleted INTEGER DEFAULT 0, created INTEGER)`
   ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0"]
       .map(q => env.DB.prepare(q).run().catch(() => {}))))
     // the person who set the app up is the App admin (builder)
@@ -200,7 +205,7 @@ async function api(req, env, url) {
   if (p === "/api/media" && POST) {
     need(u);
     const kind = q.get("kind"), id = +q.get("id") || 0, n = Math.max(0, Math.min(6, +q.get("n") || 0));
-    const table = { rep: "reports", insp: "inspections", ret: "returns", chat: "chat", ev: "events", nt: "notices" }[kind]; if (!table) throw new E("Unknown upload");
+    const table = { rep: "reports", insp: "inspections", ret: "returns", mroom: "mroom", ev: "events", nt: "notices" }[kind]; if (!table) throw new E("Unknown upload");
     const row = await one(env, `SELECT * FROM ${table} WHERE id=?`, id);
     if (!row || (row.uid !== u.id && u.role !== "admin")) throw new E("Not found", 404);
     const type = (req.headers.get("Content-Type") || "").split(";")[0].toLowerCase(), len = +req.headers.get("Content-Length") || 0;
@@ -223,7 +228,7 @@ async function api(req, env, url) {
     } else {
       if (!type.startsWith("image/") || len > PHOTO_MAX) throw new E("Please choose a photo (it was too big).");
       await env.MEDIA.put(`${kind}/${id}/p${n}`, req.body, { httpMetadata: { contentType: "image/jpeg" } });
-      if (kind === "ret" || kind === "chat") await run(env, `UPDATE ${table} SET photo=1 WHERE id=?`, id);
+      if (kind === "ret" || kind === "mroom") await run(env, `UPDATE ${table} SET photo=1 WHERE id=?`, id);
       else await run(env, `UPDATE ${table} SET photos=MAX(photos, ?) WHERE id=?`, n + 1, id);
     }
     return json({ ok: true });
@@ -231,8 +236,8 @@ async function api(req, env, url) {
   if (p === "/api/media" && !POST) {
     need(u);
     const key = q.get("key") || "";
-    if (!/^(rep|insp|ret|chat|ev|nt)\/\d+\/(p[0-5]|v|a)$/.test(key)) return new Response("Not found", { status: 404 });
-    if (key.startsWith("chat/")) { if (u.role !== "driver") return new Response("Not found", { status: 404 }); }
+    if (!/^(rep|insp|ret|mroom|ev|nt)\/\d+\/(p[0-5]|v|a)$/.test(key)) return new Response("Not found", { status: 404 });
+    if (key.startsWith("mroom/")) { if (u.role !== "admin") return new Response("Not found", { status: 404 }); }   // Management Room: management only
     else if (key.startsWith("nt/")) { /* announcements: everyone signed in */ }
     else if (key.startsWith("ev/")) { if (u.role === "driver") return new Response("Not found", { status: 404 }); }
     else if (u.role === "driver") {   // drivers may only see their own uploads
@@ -490,37 +495,84 @@ async function api(req, env, url) {
   if (p === "/api/notices/end" && POST) { need(u, ["admin"]); const b = await body(req); await run(env, "UPDATE notices SET active=0 WHERE id=?", +b.id || 0); return json({ ok: true }); }
 
   /* ---------- Drivers Corner (drivers only) ---------- */
-  if (p === "/api/chat" && !POST) {
-    need(u, ["driver"]);
+  /* ---------- Management Room: chat for management only ---------- */
+  if (p === "/api/room" && !POST) {
+    need(u, ["admin"]);
     const after = +q.get("after") || 0, before = +q.get("before") || 0;
-    const rows = after ? await all(env, "SELECT id,uid,name,role,text,photo,deleted,created FROM chat WHERE id>? ORDER BY id LIMIT 100", after)
-      : (await all(env, `SELECT id,uid,name,role,text,photo,deleted,created FROM chat ${before ? "WHERE id<?" : ""} ORDER BY id DESC LIMIT 100`, ...(before ? [before] : []))).reverse();
-    const left = !after && !before && u.role === "driver" ? Math.max(0, CHAT_DAILY - (await one(env, "SELECT COUNT(*) n FROM chat WHERE uid=? AND created>=?", u.id, dayStart())).n) : null;
-    const gone = after ? (await all(env, "SELECT id FROM chat WHERE deleted=1 AND id>? AND id<=?", Math.max(0, after - 200), after)).map(r => r.id) : [];
-    return json({ messages: rows.map(m => m.deleted ? { id: m.id, deleted: 1 } : m), gone, left });
+    const rows = after ? await all(env, "SELECT id,uid,name,role,text,photo,deleted,created FROM mroom WHERE id>? ORDER BY id LIMIT 100", after)
+      : (await all(env, `SELECT id,uid,name,role,text,photo,deleted,created FROM mroom ${before ? "WHERE id<?" : ""} ORDER BY id DESC LIMIT 100`, ...(before ? [before] : []))).reverse();
+    const gone = after ? (await all(env, "SELECT id FROM mroom WHERE deleted=1 AND id>? AND id<=?", Math.max(0, after - 200), after)).map(r => r.id) : [];
+    return json({ messages: rows.map(m => m.deleted ? { id: m.id, deleted: 1 } : m), gone, left: null });
   }
-  if (p === "/api/chat" && POST) {
-    need(u, ["driver"]);
-    const b = await body(req), text = String(b.text || "").trim().slice(0, CHAT_MAX);
+  if (p === "/api/room" && POST) {
+    need(u, ["admin"]);
+    const b = await body(req), text = String(b.text || "").trim().slice(0, ROOM_MAX);
     if (!text && !b.photo) throw new E("Type a message.");
-    if ((text.match(/\S+/g) || []).length > CHAT_WORDS) throw new E(`Please keep messages to ${CHAT_WORDS} words.`);
-    let left = null;
-    if (u.role === "driver") { const n = (await one(env, "SELECT COUNT(*) n FROM chat WHERE uid=? AND created>=?", u.id, dayStart())).n;
-      if (n >= CHAT_DAILY) throw new E(`You've used your ${CHAT_DAILY} messages for today. See you tomorrow!`, 429); left = CHAT_DAILY - n - 1; }
-    const last = await one(env, "SELECT created FROM chat WHERE uid=? ORDER BY id DESC LIMIT 1", u.id);
+    if ((text.match(/\S+/g) || []).length > ROOM_WORDS) throw new E(`Please keep messages to ${ROOM_WORDS} words.`);
+    const last = await one(env, "SELECT created FROM mroom WHERE uid=? ORDER BY id DESC LIMIT 1", u.id);
     if (last && now() - last.created < 1000) throw new E("Slow down a little 🙂", 429);
-    const r = await run(env, "INSERT INTO chat(uid,name,role,text,created) VALUES(?,?,?,?,?)", u.id, u.name, u.role, text, now());
-    return json({ id: r.meta.last_row_id, left });
+    const r = await run(env, "INSERT INTO mroom(uid,name,role,text,created) VALUES(?,?,?,?,?)", u.id, u.name, u.role, text, now());
+    return json({ id: r.meta.last_row_id, left: null });
   }
-  if (p === "/api/chat/delete" && POST) {
-    need(u, ["driver"]);
-    const b = await body(req), m = await one(env, "SELECT * FROM chat WHERE id=?", +b.id || 0);
-    if (!m || m.uid !== u.id) throw new E("Not found", 404);
-    await run(env, "UPDATE chat SET deleted=1, text='' WHERE id=?", m.id);
-    if (m.photo) await env.MEDIA.delete(`chat/${m.id}/p0`);
+  if (p === "/api/room/delete" && POST) {
+    need(u, ["admin"]);
+    const b = await body(req), m = await one(env, "SELECT * FROM mroom WHERE id=?", +b.id || 0);
+    if (!m || (m.uid !== u.id && !u.owner)) throw new E("Not found", 404);
+    await run(env, "UPDATE mroom SET deleted=1, text='' WHERE id=?", m.id);
+    if (m.photo) await env.MEDIA.delete(`mroom/${m.id}/p0`);
+    return json({ ok: true });
+  }
+
+  /* ---------- Driver's Corner: daily motivation from management, translated ---------- */
+  if (p === "/api/corner" && !POST) {
+    need(u);
+    const before = +q.get("before") || 0;
+    const rows = await all(env, `SELECT id,by_name,text,src,tr,created FROM motiv WHERE deleted=0 ${before ? "AND id<?" : ""} ORDER BY id DESC LIMIT 20`, ...(before ? [before] : []));
+    return json({ items: rows.map(r => ({ ...r, tr: JSON.parse(r.tr || "{}") })), langs: LANGS, canPost: u.role === "admin", ai: !!env.AI });
+  }
+  if (p === "/api/corner" && POST) {
+    need(u, ["admin"]);
+    const b = await body(req), text = String(b.text || "").trim().slice(0, MOTIV_MAX), src = LANGS[b.src] ? b.src : "en";
+    if (text.length < 3) throw new E("Write the motivation first.");
+    const tr = await translateAll(env, text, src);
+    const r = await run(env, "INSERT INTO motiv(uid,by_name,text,src,tr,created) VALUES(?,?,?,?,?,?)", u.id, u.name, text, src, JSON.stringify(tr), now());
+    return json({ id: r.meta.last_row_id, tr });
+  }
+  if (p === "/api/corner/edit" && POST) {   // fix one translation by hand, or translate again
+    need(u, ["admin"]);
+    const b = await body(req), m = await one(env, "SELECT * FROM motiv WHERE id=?", +b.id || 0); if (!m) throw new E("Not found", 404);
+    const tr = JSON.parse(m.tr || "{}");
+    if (b.retranslate) Object.assign(tr, await translateAll(env, m.text, m.src));
+    else if (LANGS[b.lang] && b.lang !== m.src) { const t = String(b.text || "").trim().slice(0, MOTIV_MAX * 2); if (t) tr[b.lang] = t; else delete tr[b.lang]; }
+    else if (b.lang === m.src) { const t = String(b.text || "").trim().slice(0, MOTIV_MAX); if (t.length < 3) throw new E("Write the motivation first."); await run(env, "UPDATE motiv SET text=? WHERE id=?", t, m.id); }
+    await run(env, "UPDATE motiv SET tr=? WHERE id=?", JSON.stringify(tr), m.id);
+    return json({ ok: true, tr });
+  }
+  if (p === "/api/corner/delete" && POST) {
+    need(u, ["admin"]);
+    const b = await body(req); await run(env, "UPDATE motiv SET deleted=1 WHERE id=?", +b.id || 0);
     return json({ ok: true });
   }
   throw new E("Not found", 404);
+}
+
+/* translate a motivation into every Driver's Corner language (keeps going if one language fails) */
+async function translateAll(env, text, src) {
+  const out = {};
+  if (!env.AI) return out;
+  await Promise.all(Object.keys(LANGS).filter(l => l !== src).map(async l => {
+    try {
+      // translate paragraph by paragraph so line breaks survive
+      const parts = text.split(/\n+/), done = [];
+      for (const part of parts) {
+        if (!part.trim()) continue;
+        const r = await env.AI.run("@cf/meta/m2m100-1.2b", { text: part, source_lang: src, target_lang: l });
+        done.push((r && (r.translated_text || r.result && r.result.translated_text) || "").trim());
+      }
+      if (done.length && done.every(Boolean)) out[l] = done.join("\n\n");
+    } catch (e) {}
+  }));
+  return out;
 }
 
 /* daily clean-up: delete morning-inspection media older than INSPECTION_KEEP_DAYS (keeps the record itself) */
