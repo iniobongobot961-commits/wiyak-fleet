@@ -125,6 +125,7 @@ table.km{width:100%;border-collapse:collapse;font-size:14px}table.km td,table.km
 .motiv .mtx{font-size:17px;line-height:1.55}
 .motiv.today{border:2px solid var(--gold)}.motiv.today .mtx{font-size:19px}
 .motiv .mfoot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+summary::-webkit-details-marker{display:none}
 .lnk{border:0;background:none;color:var(--blue);font:inherit;font-size:13px;font-weight:600;padding:0;cursor:pointer}
 </style>
 </head>
@@ -160,6 +161,7 @@ const ST = { fit: ["Fit for use", "var(--green)", ""], reported: ["Reported – 
   returned: ["Repaired – back at PUMC", "var(--teal)", ""], retired: ["Removed from fleet", "var(--grey)", ""] };
 const SHORT = { fit: "Fit", reported: "Reported", acknowledged: "PUMC notified", pumc_hold: "At PUMC", sent_garage: "To garage", in_garage: "In garage", returned: "Back from garage", retired: "Removed" };
 const badge = s => `<span class="badge" style="--c:${(ST[s] || ST.retired)[1]}">${(ST[s] || ST.retired)[2]} ${esc((ST[s] || ST.retired)[0])}</span>`;
+const sidTag = x => x ? ` <span class="tiny" style="font-weight:600;color:var(--muted)">ID ${esc(x)}</span>` : "";
 const plate = p => `<span class="plate">${esc(p)}</span>`;
 const ROLE = { driver: "Driver", pumc: "PUMC / Foreman", garage: "Garage", admin: "Management" };
 const ago = t => { const s = Math.round((Date.now() - t) / 1000); if (s < 60) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago"; if (s < 86400) return Math.round(s / 3600) + " h ago"; return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " " + tm(t); };
@@ -261,10 +263,11 @@ function viewBanner() { let b = document.getElementById("vbanner"); if (!VIEW) {
   b.style.cssText = "position:sticky;top:58px;z-index:19;background:#fef3c7;color:#92400e;font-size:13.5px;font-weight:700;padding:8px 14px;display:flex;justify-content:space-between;align-items:center";
   b.innerHTML = `<span>Viewing as ${ROLE[VIEW]} (test mode)</span><button class="btn sm" style="background:#92400e" onclick="setView('')">Back to Management</button>`; }
 function menu() {
-  sheet(`<div class="row" style="margin-bottom:12px"><div style="flex:1"><b>${esc(ME.user.name)}</b><div class="small muted">${esc(ME.user.phone)} · ${ROLE[ME.user.role]}${ME.user.owner ? " · App admin" : ""}</div></div></div>
+  sheet(`<div class="row" style="margin-bottom:12px"><div style="flex:1"><b>${esc(ME.user.name)}</b><div class="small muted">${esc(ME.user.phone)}${ME.user.staff_id ? " · ID " + esc(ME.user.staff_id) : ""} · ${ROLE[ME.user.role]}${ME.user.owner ? " · App admin" : ""}</div></div></div>
    ${ME.user.role === "admin" ? `<div class="small" style="font-weight:700;color:var(--muted);margin-bottom:6px">View the app as… (for testing)</div><div class="chips" style="margin-bottom:14px">${["admin", "driver", "pumc", "garage"].map(r => `<button class="chip ${role() === r ? "on" : ""}" onclick="setView('${r === "admin" ? "" : r}')">${ROLE[r]}</button>`).join("")}</div>` : ""}
    ${`<button class="btn ghost full" style="margin-bottom:8px" onclick="closeSheet();${pushIsOn() ? "pushOff()" : "localStorage.removeItem('wy_push');pushOn()"}">${ic("megaphone")} Phone notifications: ${pushIsOn() ? "On" : "Off"}</button>`}
    ${ME.user.role !== "admin" ? `<button class="btn ghost full" style="margin-bottom:8px" onclick="SPEAK=!SPEAK;localStorage.setItem('wy_speak',SPEAK?'on':'off');closeSheet();toast(SPEAK?'Spoken alerts on':'Spoken alerts off')">${ic("speaker")} Spoken alerts: ${SPEAK ? "On" : "Off"}</button>` : ""}
+   <button class="btn ghost full" style="margin-bottom:8px" onclick="closeSheet();askStaffId()">${ME.user.staff_id ? "Change my Staff ID" : "Add my Staff ID"}</button>
    <button class="btn ghost full" onclick="closeSheet();shareApp()">Share the app link</button>
    <button class="btn ghost full" style="margin-top:8px" onclick="closeSheet();location.reload()">Refresh</button>
    <button class="btn red full" style="margin-top:8px" onclick="signOut()">Sign out</button>`);
@@ -297,10 +300,11 @@ async function start() {
       return;
     }
     const R = RSEL.find(r => r[0] === LOGROLE);
-    V.innerHTML = `<div class="login">${LOGO}<h2 style="text-align:center;margin-bottom:2px">${setup ? "WIYAK Fleet" : R[2] + " sign in"}</h2><p class="muted" style="text-align:center;margin-top:0">${setup ? "First-time setup: create the management account" : "Enter your name and phone number"}</p>
+    V.innerHTML = `<div class="login">${LOGO}<h2 style="text-align:center;margin-bottom:2px">${setup ? "WIYAK Fleet" : R[2] + " sign in"}</h2><p class="muted" style="text-align:center;margin-top:0">${setup ? "First-time setup: create the management account" : "Enter your name and phone number or Staff ID"}</p>
       <div class="card"><form onsubmit="event.preventDefault();doLogin(this,${setup})">
        <label class="f">Your name<input name="name" required autocomplete="name" maxlength="60"></label>
-       <label class="f">Phone number<input name="phone" type="tel" inputmode="tel" required placeholder="+965 5xxx xxxx" autocomplete="tel"></label>
+       ${setup ? `<label class="f">Phone number<input name="phone" type="tel" inputmode="tel" required placeholder="+965 5xxx xxxx" autocomplete="tel"></label>`
+         : `<label class="f">Phone number or Staff ID<input name="phone" required autocomplete="username" placeholder="e.g. +965 5xxx xxxx or 11340"></label>`}
        <p class="err"></p><button class="btn full">${setup ? "Create account" : "Sign in"}</button></form></div>
       ${setup ? "" : `<button class="btn ghost full" onclick="goSignup()">New here? Create an account</button><button class="btn ghost full" style="margin-top:8px" onclick="pickRole('')">‹ Choose another sign-in</button><p class="small muted" style="text-align:center">No PIN needed. The first time you use a new phone, a manager approves it once.</p>`}</div>`;
     return;
@@ -312,7 +316,19 @@ async function start() {
   document.getElementById("who").textContent = ME.user.name + " · " + ROLE[role()]; viewBanner();
   if (!location.hash || !allowed(page())) location.hash = "#" + TABS[role()][0][0]; else render();
   if (pushIsOn()) pushOn(true);
+  if (!ME.user.staff_id && (ME.user.role !== "admin" || !localStorage.getItem("wy_noid_" + ME.user.id))) setTimeout(askStaffId, 600);
   POLL = setInterval(poll, 15000); clearInterval(NTT); NTT = setInterval(checkNotices, 60000); setTimeout(checkNotices, 1200);
+}
+function askStaffId() {
+  const mg = ME.user.role === "admin";
+  const box = sheet(`<b style="font-size:18px;color:var(--blue)">Your WIYAK Staff ID</b><p class="small muted">${mg ? "Add your Staff ID so it shows next to your name. If top management has no ID, tap “I don't have one”." : "Please add the ID number WIYAK gave you. It will show next to your name on every car check, report and km you submit."}</p>
+    <label class="f">Staff ID<input id="mysid" maxlength="20" autocomplete="off" placeholder="e.g. 11340" style="text-transform:uppercase;letter-spacing:.04em;font-size:20px;font-weight:600"></label>
+    <p class="err" id="siderr"></p><button class="btn full" id="sidgo">Save</button>${mg ? `<button class="btn ghost full" style="margin-top:8px" id="sidno">I don't have one</button>` : ""}`);
+  const sh = document.getElementById("sheet"); if (!mg) sh.onclick = null;   // drivers, PUMC and garage must add it
+  box.querySelector("#sidgo").onclick = async e => { e.target.disabled = true;
+    try { const j = await api("/api/me/staffid", { body: { staff_id: document.getElementById("mysid").value } }); ME.user.staff_id = j.staff_id; closeSheet(); toast("Staff ID saved ✓"); }
+    catch (err) { document.getElementById("siderr").textContent = err.message; e.target.disabled = false; } };
+  if (mg) box.querySelector("#sidno").onclick = () => { localStorage.setItem("wy_noid_" + ME.user.id, "1"); closeSheet(); };
 }
 function signedIn(token) { TOKEN = token; localStorage.setItem("wy_tok", TOKEN); setWait(null); clearInterval(WAITT); location.hash = ""; start(); }
 async function doLogin(f, setup, rescue) {
@@ -322,21 +338,25 @@ async function doLogin(f, setup, rescue) {
     setWait({ key: j.key, name: j.name, signup: !!j.signup, rescue: !!j.rescue, phone: el("phone").value, typed: el("name").value, role: LOGROLE }); vWait(); }
   catch (e) { er.textContent = e.message; b.disabled = false; }
 }
+function sidHint(f) { const r = f.querySelector(".srole .chip.on"), h = f.querySelector(".sidh"); if (h) h.textContent = r && r.dataset.v === "admin" ? "Management: leave empty if you don't have one." : "The ID number WIYAK gave you. It shows on everything you submit."; }
 function vSignup() {
   V.innerHTML = `<div class="login">${LOGO}<h2 style="text-align:center;margin-bottom:2px">Create an account</h2><p class="muted" style="text-align:center;margin-top:0">Management will check and approve it</p>
     <div class="card"><form onsubmit="event.preventDefault();doSignup(this)">
      <label class="f">Your full name<input name="name" required autocomplete="name" maxlength="60"></label>
      <label class="f">Phone number<input name="phone" type="tel" inputmode="tel" required placeholder="+965 5xxx xxxx" autocomplete="tel"></label>
      <div class="small" style="font-weight:500;color:var(--muted);margin-bottom:6px">I am…</div>
-     <div class="chips srole" style="margin-bottom:14px">${RSEL.map(([k, , l]) => `<button type="button" class="chip ${LOGROLE === k ? "on" : ""}" data-v="${k}" onclick="pickChip(this)">${k === "pumc" ? "PUMC / Foreman" : l}</button>`).join("")}</div>
+     <div class="chips srole" style="margin-bottom:14px">${RSEL.map(([k, , l]) => `<button type="button" class="chip ${LOGROLE === k ? "on" : ""}" data-v="${k}" onclick="pickChip(this);sidHint(this.form)">${k === "pumc" ? "PUMC / Foreman" : l}</button>`).join("")}</div>
+     <label class="f">WIYAK Staff ID<input name="sid" autocomplete="off" maxlength="20" placeholder="e.g. 11340" style="text-transform:uppercase;letter-spacing:.04em"><span class="tiny sidh" style="display:block;margin-top:4px"></span></label>
      <p class="err"></p><button class="btn full">Send my request</button></form></div>
     <button class="btn ghost full" onclick="pickRole('')">‹ Back to sign in</button><p class="small muted" style="text-align:center">No PIN to remember. Once approved, the app opens on this phone by itself.</p></div>`;
+  sidHint(V.querySelector("form"));
 }
 async function doSignup(f) {
   const el = n => f.elements.namedItem(n), er = f.querySelector(".err"), b = f.querySelector("button.btn.full"), r = f.querySelector(".srole .chip.on"); er.textContent = "";
   if (!r) { er.textContent = "Please choose who you are."; return; }
+  if (!el("sid").value.trim() && r.dataset.v !== "admin") { er.textContent = "Please enter your WIYAK Staff ID."; return; }
   b.disabled = true;
-  try { const j = await api("/api/signup", { body: { name: el("name").value, phone: el("phone").value, role: r.dataset.v, dev: DEV } });
+  try { const j = await api("/api/signup", { body: { name: el("name").value, phone: el("phone").value, role: r.dataset.v, staff_id: el("sid").value, dev: DEV } });
     setWait({ key: j.key, name: j.name, signup: true, role: r.dataset.v }); vWait(); }
   catch (e) { er.textContent = e.message; b.disabled = false; }
 }
@@ -615,22 +635,37 @@ function repCard(r) {
   const c = ME.cats[r.cat] || { label: r.cat, block: true };
   return `<div class="card" style="border-left:5px solid ${r.ack_at ? "var(--amber)" : "var(--orange)"}"><div class="row" style="justify-content:space-between">${plate(r.plate)}<span class="small muted">${ago(r.created)}</span></div>
    <div style="margin-top:8px;font-weight:800">${esc(c.label)} ${r.drivable ? `<span class="small muted">· still drivable</span>` : `<span class="small" style="color:var(--red)">· NOT safe to drive</span>`}</div>
-   ${r.text ? `<p style="margin:4px 0">${esc(r.text)}</p>` : ""}${r.audio ? `<div class="vnote"><b class="small">Voice note from ${esc(r.name)}</b>${audioTag(`rep/${r.id}/a`)}</div>` : ""}<div class="small muted" style="margin-top:6px">Driver: ${esc(r.name)}${r.ack_at ? ` · ✓ acknowledged by ${esc(r.ack_by)}` : ""}</div>
+   ${r.text ? `<p style="margin:4px 0">${esc(r.text)}</p>` : ""}${r.audio ? `<div class="vnote"><b class="small">Voice note from ${esc(r.name)}</b>${audioTag(`rep/${r.id}/a`)}</div>` : ""}<div class="small muted" style="margin-top:6px">Driver: ${esc(r.name)}${r.staff_id ? " (ID " + esc(r.staff_id) + ")" : ""}${r.ack_at ? ` · ✓ acknowledged by ${esc(r.ack_by)}` : ""}</div>
    ${role() === "admin" && r.phone ? `<div class="row" style="margin-top:8px"><span class="small muted">Contact ${esc(r.name.split(" ")[0])}:</span>${callBtns(r.phone, `Hello ${r.name.split(" ")[0]}, this is WIYAK management about your report on ${r.plate}.`)}</div>` : ""}
    ${r.lat ? `<a class="small" target="_blank" rel="noopener" href="https://maps.google.com/?q=${r.lat},${r.lng}">Open location</a>` : ""}${thumbs("rep", r.id, r.photos)}
    <div class="row" style="margin-top:10px">${c.block ? actBtns({ id: r.car_id, status: r.status, plate: r.plate }) : `<button class="btn sm" onclick="noted(${r.id})">✓ Noted</button>`}${role() === "admin" ? `<a class="btn ghost sm" href="#car/${r.car_id}">History ›</a>` : ""}</div></div>`;
 }
 async function vBoard(_, quiet) {
-  try { const [r, c] = await Promise.all([api("/api/reports"), api("/api/cars")]);
+  if (quiet && document.querySelector("#cupd details[open]")) return;   // don't close what the foreman is looking at
+  try { const [r, c, ins] = await Promise.all([api("/api/reports"), api("/api/cars"), api("/api/inspections")]);
     const newest = r.reports.reduce((a, x) => Math.max(a, x.id), 0); if (page() === "board") { localStorage.setItem("wy_seen", Math.max(newest, +localStorage.getItem("wy_seen") || 0)); NEWREP = 0; document.title = "WIYAK Fleet"; }
     const by = s => c.cars.filter(x => x.status === s), carRow = x => `<div class="item"><div class="grow">${plate(x.plate)} <span class="small muted">${esc(x.model || "")}</span><div class="tiny muted">${ago(x.updated)}</div>${probHTML(x)}<div class="row" style="margin-top:8px">${actBtns(x)}${role() === "admin" ? `<a class="btn ghost sm" href="#car/${x.id}">›</a>` : ""}</div></div></div>`;
     const sec = (t, list, empty) => `<h3>${t} (${list.length})</h3><div class="card">${list.length ? list.map(carRow).join("") : `<p class="small muted" style="margin:0">${empty}</p>`}</div>`;
     const open = r.reports.filter(x => !["pumc_hold", "sent_garage", "in_garage", "returned"].includes(x.status) || !(ME.cats[x.cat] || {}).block);
-    V.innerHTML = `<h2>PUMC board</h2><h3>Reports from drivers (${open.length})</h3>${open.length ? open.map(repCard).join("") : `<div class="card"><p class="small muted" style="margin:0">No open reports. </p></div>`}
+    V.innerHTML = `<h2>PUMC board</h2>${carUpdatesHTML(ins.inspections)}<h3>Reports from drivers (${open.length})</h3>${open.length ? open.map(repCard).join("") : `<div class="card"><p class="small muted" style="margin:0">No open reports. </p></div>`}
      ${sec("At PUMC – awaiting decision", by("pumc_hold"), "None.")}
      ${sec("Sent to garage – not yet received", by("sent_garage"), "None.")}${sec("In garage", by("in_garage"), "None.")}
      ${sec("Back from garage – check & confirm", by("returned"), "None.")}`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
+}
+/* "Assigned car updates by drivers": today's morning car checks, one line each, tap to open */
+function carUpdatesHTML(L) {
+  const rows = L.map(r => { const ch = JSON.parse(r.checks || "{}"), bad = CHECKS.filter(([k]) => ch[k] === "issue").map(([, l]) => l); return { r, bad }; })
+    .sort((a, b) => (b.bad.length > 0) - (a.bad.length > 0) || b.r.created - a.r.created);
+  const nBad = rows.filter(x => x.bad.length).length;
+  return `<h3>Assigned car updates by drivers (${rows.length} today)</h3><div class="card" id="cupd" style="padding:6px 14px">${rows.length ? rows.map(({ r, bad }) => `<details style="border-bottom:1px solid var(--line);padding:10px 0">
+      <summary style="list-style:none;cursor:pointer;display:flex;gap:10px;align-items:center"><span style="font-size:18px">${bad.length ? "⚠️" : "✅"}</span>
+        <div style="flex:1;min-width:0">${plate(r.plate)} <b class="small">${(r.km || 0).toLocaleString()} km</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.name)}${r.staff_id ? " · ID " + esc(r.staff_id) : ""} · ${tm(r.created)} · ${esc(r.shift)}</div></div><span class="muted small">▾</span></summary>
+      <div style="margin-top:8px">${bad.length ? `<div class="danger" style="margin:0 0 8px">Issues: ${esc(bad.join(", "))}</div>` : `<div class="small" style="color:var(--green);font-weight:600">Car check completed ✓ All OK</div>`}
+        ${r.note ? `<p class="small" style="margin:6px 0">${esc(r.note)}</p>` : ""}${r.purged ? `<p class="tiny muted">Photos removed after 30 days</p>` : thumbs("insp", r.id, r.photos, r.video)}
+        ${!r.photos && !r.video ? `<p class="tiny muted" style="margin:6px 0 0">No photos or video sent.</p>` : ""}</div></details>`).join("")
+    : `<p class="small muted" style="margin:8px 0">No car checks yet today. They appear here as soon as drivers submit them.</p>`}
+    ${rows.length ? `<div class="row" style="justify-content:space-between;padding:10px 0 6px"><span class="tiny muted">${rows.length - nBad} all OK${nBad ? ` · <b style="color:var(--red)">${nBad} with issues</b>` : ""}</span><a class="small" href="#insp">Earlier days ›</a></div>` : ""}</div>`;
 }
 function dayPick(d, fn) { return `<input type="date" value="${esc(d)}" max="${ME.today}" onchange="${fn}(this.value)" style="border:1.5px solid var(--line);border-radius:10px;padding:7px 10px;font-size:15px">`; }
 let KMDAY = "";
@@ -639,7 +674,7 @@ async function vKm(_, quiet) {
   try { const j = await api("/api/returns?day=" + d), tot = j.returns.reduce((a, r) => a + (r.prev_km ? Math.max(0, r.km - r.prev_km) : 0), 0);
     V.innerHTML = `<h2>Returned km</h2><div class="row" style="margin-bottom:12px">${dayPick(d, "setKmDay")}<a class="btn ghost sm" href="/api/export?from=${d}&t=${TOKEN}">Download for spreadsheet</a></div>
      <div class="card"><p class="small muted" style="margin-top:0">${j.returns.length} cars returned · ${tot.toLocaleString()} km driven (where a previous reading exists)</p>
-     ${j.returns.length ? `<table class="km"><tr><th>Time</th><th>Plate</th><th>Driver</th><th>Shift</th><th>Km</th><th>+</th></tr>${j.returns.map(r => `<tr><td>${tm(r.created)}</td><td><b>${esc(r.plate)}</b></td><td>${esc(r.name)}</td><td>${esc(r.shift)}</td><td><b>${r.km.toLocaleString()}</b>${r.photo ? ` <a href="#" onclick="event.preventDefault();viewImg('${esc(media(`ret/${r.id}/p0`))}')"></a>` : ""}${r.note ? `<div class="tiny muted">${esc(r.note)}</div>` : ""}</td><td class="small">${r.prev_km ? (r.km - r.prev_km).toLocaleString() : "–"}</td></tr>`).join("")}</table>` : `<p class="muted" style="margin:0">No returns yet for this day.</p>`}</div>`;
+     ${j.returns.length ? `<table class="km"><tr><th>Time</th><th>Plate</th><th>Driver</th><th>Shift</th><th>Km</th><th>+</th></tr>${j.returns.map(r => `<tr><td>${tm(r.created)}</td><td><b>${esc(r.plate)}</b></td><td>${esc(r.name)}${r.staff_id ? `<div class="tiny muted">ID ${esc(r.staff_id)}</div>` : ""}</td><td>${esc(r.shift)}</td><td><b>${r.km.toLocaleString()}</b>${r.photo ? ` <a href="#" onclick="event.preventDefault();viewImg('${esc(media(`ret/${r.id}/p0`))}')"></a>` : ""}${r.note ? `<div class="tiny muted">${esc(r.note)}</div>` : ""}</td><td class="small">${r.prev_km ? (r.km - r.prev_km).toLocaleString() : "–"}</td></tr>`).join("")}</table>` : `<p class="muted" style="margin:0">No returns yet for this day.</p>`}</div>`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
 function setKmDay(d) { KMDAY = d; vKm(); }
@@ -650,7 +685,7 @@ async function vInsp(_, quiet) {
     V.innerHTML = `<h2>Start of shift</h2><div class="row" style="margin-bottom:12px">${dayPick(d, "setInDay")}<span class="small muted">${j.inspections.length} submitted</span></div>
      ${j.inspections.length ? j.inspections.map(r => { const ch = JSON.parse(r.checks || "{}"), bad = CHECKS.filter(([k]) => ch[k] === "issue").map(([, l]) => l);
        return `<div class="card"><div class="row" style="justify-content:space-between">${plate(r.plate)}<span class="small muted">${tm(r.created)} · ${esc(r.shift)}</span></div>
-        <div class="small" style="margin-top:6px">Driver: <b>${esc(r.name)}</b>${r.km ? ` · Start km: <b>${r.km.toLocaleString()}</b>` : ""}</div>${bad.length ? `<div class="danger" style="font-weight:600">${esc(bad.join(", "))}</div>` : `<div class="small" style="color:var(--green);font-weight:700;margin-top:4px">✓ All checks OK</div>`}
+        <div class="small" style="margin-top:6px">Driver: <b>${esc(r.name)}</b>${sidTag(r.staff_id)}${r.km ? ` · Start km: <b>${r.km.toLocaleString()}</b>` : ""}</div>${bad.length ? `<div class="danger" style="font-weight:600">${esc(bad.join(", "))}</div>` : `<div class="small" style="color:var(--green);font-weight:700;margin-top:4px">✓ All checks OK</div>`}
         ${r.note ? `<p class="small" style="margin:4px 0">${esc(r.note)}</p>` : ""}${r.purged ? `<p class="tiny muted">Photos removed after 30 days</p>` : thumbs("insp", r.id, r.photos, r.video)}</div>`; }).join("") : `<div class="card"><p class="muted" style="margin:0">No inspections for this day.</p></div>`}`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
@@ -746,11 +781,11 @@ async function vPeople() {
       <div class="row" style="margin-top:10px"><button class="btn sm green" onclick="decidePhone(${d.id},1,this)">Approve this phone</button><button class="btn sm ghost" style="color:var(--red);border-color:var(--red)" onclick="decidePhone(${d.id},0,this)">Reject</button></div></div>`).join("");
     const waitHTML = !wait.length && !rq.phones.length ? "" : `<h3 style="color:var(--red)">Waiting for approval (${wait.length + rq.phones.length})</h3>` + phoneHTML + wait.map(x => `<div class="card" style="border-left:5px solid var(--gold)">
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div style="min-width:0"><b>${esc(x.name)}</b><div class="small muted">${esc(x.phone)} · ${ago(x.created)}</div></div><div class="row" style="flex-wrap:nowrap">${callBtns(x.phone)}</div></div>
-      <div class="small" style="margin-top:8px">Signed up as <b>${ROLE[x.role]}</b>${x.role === "admin" ? ` <span class="ntag imp">Management</span>` : ""}</div>
+      <div class="small" style="margin-top:8px">Staff ID: <b>${x.staff_id ? esc(x.staff_id) : "none"}</b> · Signed up as <b>${ROLE[x.role]}</b>${x.role === "admin" ? ` <span class="ntag imp">Management</span>` : ""}</div>
       ${own ? `<div class="row" style="margin-top:10px;flex-wrap:nowrap"><select id="ar${x.id}" style="flex:1;min-width:0;border:1px solid #d7d4cc;border-radius:10px;padding:8px;font-size:14px;background:#fff">${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${k === x.role ? "selected" : ""}>${l}</option>`).join("")}</select>
         <button class="btn sm green" onclick="approve(${x.id},this)">Approve</button><button class="btn sm ghost" style="color:var(--red);border-color:var(--red)" onclick="rejectP(${x.id},'${esc(x.name)}')">Reject</button></div>` : ""}</div>`).join("");
     V.innerHTML = `<h2>People</h2>${pushCard}${waitHTML}<button class="btn full" style="margin:${wait.length ? "8px" : "0"} 0 12px" onclick="personForm()">Add a person</button>
-     ${["admin", "pumc", "garage", "driver"].map(r => `<h3>${ROLE[r]} (${grp(r).length})</h3><div class="card">${grp(r).length ? grp(r).map(u => `<div class="item" onclick="personForm(${u.id})" style="cursor:pointer"><div class="grow"><b>${esc(u.name)}</b>${u.owner ? ` <span class="ntag">App admin</span>` : ""}${u.active ? "" : ` <span class="tiny" style="color:var(--red)">· deactivated</span>`}<div class="small muted">${esc(u.phone)}</div></div><span class="muted">›</span></div>`).join("") : `<p class="small muted" style="margin:0">None.</p>`}</div>`).join("")}`;
+     ${["admin", "pumc", "garage", "driver"].map(r => `<h3>${ROLE[r]} (${grp(r).length})</h3><div class="card">${grp(r).length ? grp(r).map(u => `<div class="item" onclick="personForm(${u.id})" style="cursor:pointer"><div class="grow"><b>${esc(u.name)}</b>${u.owner ? ` <span class="ntag">App admin</span>` : ""}${u.active ? "" : ` <span class="tiny" style="color:var(--red)">· deactivated</span>`}<div class="small muted">${esc(u.phone)}${u.staff_id ? " · ID " + esc(u.staff_id) : u.role !== "admin" ? ` · <span style="color:var(--orange)">no Staff ID yet</span>` : ""}</div></div><span class="muted">›</span></div>`).join("") : `<p class="small muted" style="margin:0">None.</p>`}</div>`).join("")}`;
   } catch (e) { V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
 async function decidePhone(id, ok, b) {
@@ -790,13 +825,14 @@ function personForm(id) {
   const box = sheet(`<b>${u ? "Edit " + esc(u.name) : "Add a person"}</b>${u && u.owner ? ` <span class="ntag">App admin</span>` : ""}
    <label class="f" style="margin-top:10px">Name<input id="pn" value="${esc(u ? u.name : "")}"></label>
    <label class="f">Phone number<input id="pp" type="tel" value="${esc(u ? u.phone : "")}" placeholder="+965 5xxx xxxx"></label>
+   <label class="f">Staff ID <span class="tiny">(optional for Management)</span><input id="psid" maxlength="20" value="${esc(u ? u.staff_id : "")}" placeholder="e.g. 11340" style="text-transform:uppercase"></label>
    <label class="f">Role<select id="pr">${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${u ? (u.role === k ? "selected" : "") : (k === "driver" ? "selected" : "")}>${l}</option>`).join("")}</select></label>
    ${u ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="pact" ${u.active ? "checked" : ""}> Account active</label>
      <label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="pout"> Sign out of all phones (e.g. lost phone). Their next phone needs approval.</label>` : `<p class="small muted" style="margin-top:-4px">No PIN needed. The first time they sign in on their phone, a manager approves it in People.</p>`}
    <p class="err" id="perr"></p><button class="btn full" id="pgo">${u ? "Save" : "Add person"}</button><button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Cancel</button>
    ${u && !u.owner && u.id !== ME.user.id ? `<button class="btn ghost full" style="margin-top:18px;color:var(--red);border-color:var(--red)" onclick="delPerson(${u.id})">Delete this person</button>` : ""}`);
   box.querySelector("#pgo").onclick = async e => { e.target.disabled = true;
-    try { await api("/api/users", { body: { id: u ? u.id : undefined, name: document.getElementById("pn").value, phone: document.getElementById("pp").value, role: document.getElementById("pr").value, signout: u ? document.getElementById("pout").checked : false, active: u ? document.getElementById("pact").checked : true } });
+    try { await api("/api/users", { body: { id: u ? u.id : undefined, name: document.getElementById("pn").value, phone: document.getElementById("pp").value, role: document.getElementById("pr").value, staff_id: document.getElementById("psid").value, signout: u ? document.getElementById("pout").checked : false, active: u ? document.getElementById("pact").checked : true } });
       closeSheet(); toast("Saved ✓"); vPeople(); } catch (err) { document.getElementById("perr").textContent = err.message; e.target.disabled = false; } };
 }
 function vMore() {
@@ -821,7 +857,7 @@ async function loadAudit() {
 async function loadFeed(renew) {
   const box = document.getElementById("feedlinks"); if (!box) return;
   try { const j = await api("/api/feed", renew ? { body: { renew: 1 } } : {}), base = location.origin + "/feed/" + j.key;
-    const L = [["Today's return km", base + "/km.csv"], ["Return km, last 7 days", base + "/km.csv?days=7"], ["Fleet status & risk", base + "/fleet.csv"], ["Today's car checks", base + "/checks.csv"]];
+    const L = [["Today's return km", base + "/km.csv"], ["Return km, last 7 days", base + "/km.csv?days=7"], ["Fleet status & risk", base + "/fleet.csv"], ["Today's car checks & morning km (with photos)", base + "/checks.csv"]];
     box.innerHTML = L.map(([t, u]) => `<div style="margin:10px 0"><b style="color:var(--ink)">${t}</b><div class="row" style="margin-top:4px;flex-wrap:nowrap"><input readonly value="${esc(u)}" style="flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px"><button class="btn sm" onclick="copyTxt('=IMPORTDATA(&quot;${esc(u)}&quot;)')">Copy for Sheets</button></div></div>`).join("") +
       `<p style="margin:10px 0 4px"><b style="color:var(--ink)">Google Sheets:</b> tap “Copy for Sheets”, then paste into cell A1 of a new tab. It refreshes by itself about every hour.<br><b style="color:var(--ink)">Excel:</b> Data › From Web › paste the link.</p>
       <button class="btn ghost sm" onclick="if(confirm('Make new links? The old links will stop working.'))loadFeed(1)">Make new links</button>`;
