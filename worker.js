@@ -594,16 +594,6 @@ async function api(req, env, url, ctx) {
     const people = await all(env, `SELECT us.id, us.name, us.phone, us.role, r.ack_at, EXISTS(SELECT 1 FROM push_subs ps WHERE ps.uid=us.id) push FROM users us LEFT JOIN notice_reads r ON r.uid=us.id AND r.notice_id=? WHERE us.active=1 AND us.role<>'admin' ${n.audience === "all" ? "" : "AND us.role=?"} ORDER BY r.ack_at IS NULL DESC, us.name`, n.id, ...(n.audience === "all" ? [] : [n.audience]));
     return json({ notice: n, people });
   }
-  if (p === "/api/notices/delete" && POST) {   // the sender or the App admin; recorded in the Deletion record
-    need(u, ["admin"]);
-    const b = await body(req), n = await one(env, "SELECT * FROM notices WHERE id=?", +b.id || 0); if (!n) throw new E("This update was already deleted.", 404);
-    if (n.uid !== u.id && !u.owner) throw new E(`Only ${n.by_name} (who sent it) or the App admin can delete this update.`, 403);
-    if (n.audio) await env.MEDIA.delete(`nt/${n.id}/a`);
-    await run(env, "DELETE FROM notice_reads WHERE notice_id=?", n.id); await run(env, "DELETE FROM notices WHERE id=?", n.id);
-    await run(env, "INSERT INTO audit(by_uid,by_name,action,target,phone,role,detail,created) VALUES(?,?,?,?,?,?,?,?)", u.id, u.name, "Deleted an update", n.title, "", "",
-      `Sent by ${n.by_name} to ${n.audience === "all" ? "everyone" : ROLE_LABEL[n.audience] + "s"} on ${kwDay(n.created)}${n.body ? ": “" + n.body.slice(0, 120) + (n.body.length > 120 ? "…" : "") + "”" : ""}`, now());
-    return json({ ok: true });
-  }
   if (p === "/api/notices/end" && POST) { need(u, ["admin"]); const b = await body(req); await run(env, "UPDATE notices SET active=0 WHERE id=?", +b.id || 0); return json({ ok: true }); }
 
   /* ---------- Push notifications: phones get Updates even when the app is closed ---------- */
