@@ -9,6 +9,7 @@ const DEFAULT_CONTACTS = [{ name: "Riyad Abubacker (Management)", phone: "+96556
   { name: "Asif (Management)", phone: "+96551690379" }, { name: "Solo (Management)", phone: "+96541017319" }];
 const ROLES = ["driver", "pumc", "garage", "admin"];
 const ROLE_LABEL = { driver: "Driver", pumc: "PUMC", garage: "Garage", admin: "Management" };
+const WIPE_DAYS = 3;                        // "delete everything" only for accounts younger than this (test accounts)
 const ROOM_MAX = 1500, ROOM_WORDS = 250;   // Management Room: per message
 const MOTIV_MAX = 1200;                     // Driver's Corner: longest daily motivation (characters)
 // Driver's Corner translations (Cloudflare Workers AI, model m2m100). Add more by code, e.g. ur (Urdu), bn (Bengali), ne (Nepali)
@@ -72,6 +73,7 @@ function setup(env) {
     `CREATE TABLE IF NOT EXISTS notice_reads(notice_id INTEGER, uid INTEGER, ack_at INTEGER, PRIMARY KEY(notice_id, uid))`,
     `CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS mroom(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, by_uid INTEGER, by_name TEXT, action TEXT, target TEXT, phone TEXT, role TEXT, detail TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS devices(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, hash TEXT, created INTEGER)`,
     `CREATE INDEX IF NOT EXISTS ix_dev ON devices(hash, uid)`,
     `CREATE TABLE IF NOT EXISTS dreq(id INTEGER PRIMARY KEY AUTOINCREMENT, khash TEXT UNIQUE, dhash TEXT, uid INTEGER, typed TEXT, kind TEXT, status TEXT DEFAULT 'pending', decided_by TEXT, created INTEGER)`,
@@ -480,6 +482,22 @@ async function api(req, env, url, ctx) {
     await run(env, "UPDATE dreq SET status='approved', decided_by=? WHERE uid=? AND status='pending'", u.name, x.id);   // their phone gets in by itself
     return json({ ok: true, user: pubUser({ ...x, role, active: 1, pending: 0 }) });
   }
+  if (p === "/api/audit") { need(u, ["admin"]); if (!u.owner) throw new E("Only the App admin can see this.", 403); return json({ items: await all(env, "SELECT * FROM audit ORDER BY id DESC LIMIT 200") }); }
+  if (p === "/api/users/delete" && POST) {   // remove a person; wipe=1 also removes everything they submitted (for test accounts)
+    need(u, ["admin"]);
+    const b = await body(req), x = await one(env, "SELECT * FROM users WHERE id=?", +b.id || 0); if (!x) throw new E("Person not found", 404);
+    if (x.id === u.id) throw new E("You can't delete your own account.");
+    if (x.owner) throw new E("The App admin account can't be deleted.", 403);
+    if (b.wipe && !u.owner) throw new E("Only the App admin can delete everything a person submitted.", 403);
+    if (b.wipe && now() - (x.created || 0) > WIPE_DAYS * 864e5) throw new E(`“Delete everything” only works on accounts less than ${WIPE_DAYS} days old (test accounts). Use “Delete account only” so their history stays.`, 403);
+    let wiped = 0;
+    if (b.wipe) wiped = await wipeUser(env, x.id);
+    await run(env, "INSERT INTO audit(by_uid,by_name,action,target,phone,role,detail,created) VALUES(?,?,?,?,?,?,?,?)", u.id, u.name, b.wipe ? "Deleted account and everything submitted" : "Deleted account only (history kept)",
+      x.name, x.phone, x.role, b.wipe ? `${wiped} record${wiped === 1 ? "" : "s"} removed` : "", now());   // permanent record: there is no way to delete these
+    for (const t of ["sessions", "devices", "dreq", "push_subs", "notice_reads"]) await run(env, `DELETE FROM ${t} WHERE uid=?`, x.id);
+    await run(env, "DELETE FROM users WHERE id=?", x.id);
+    return json({ ok: true, wiped });
+  }
   if (p === "/api/users" && POST) {
     need(u, ["admin"]);
     const b = await body(req), phone = cleanPhone(b.phone), role = ROLES.includes(b.role) ? b.role : "driver", name = String(b.name || "").trim().slice(0, 60);
@@ -655,6 +673,27 @@ async function translateAll(env, text, src) {
     } catch (e) {}
   }));
   return out;
+}
+
+/* delete everything one person submitted, with its photos/videos/voice notes, then put affected cars back the way they were */
+async function wipeUser(env, uid) {
+  const [reps, insp, rets, evs, nts, room] = await Promise.all(["reports", "inspections", "returns", "events", "notices", "mroom"].map(t => all(env, `SELECT * FROM ${t} WHERE uid=?`, uid)));
+  const keys = [
+    ...reps.flatMap(r => [`rep/${r.id}/p0`, `rep/${r.id}/p1`, `rep/${r.id}/p2`, `rep/${r.id}/a`]),
+    ...insp.flatMap(r => [0, 1, 2, 3, 4, 5].map(n => `insp/${r.id}/p${n}`).concat(`insp/${r.id}/v`)),
+    ...rets.map(r => `ret/${r.id}/p0`), ...evs.map(r => `ev/${r.id}/a`), ...nts.map(r => `nt/${r.id}/a`), ...room.map(r => `mroom/${r.id}/p0`)];
+  for (let i = 0; i < keys.length; i += 1000) await env.MEDIA.delete(keys.slice(i, i + 1000));
+  const cars = [...new Set([...reps, ...insp, ...rets, ...evs].map(r => r.car_id).filter(Boolean))];
+  await run(env, "DELETE FROM notice_reads WHERE notice_id IN (SELECT id FROM notices WHERE uid=?)", uid);
+  for (const t of ["reports", "inspections", "returns", "events", "notices", "mroom", "motiv"]) await run(env, `DELETE FROM ${t} WHERE uid=?`, uid);
+  for (const id of cars) {
+    const last = await one(env, "SELECT status FROM events WHERE car_id=? ORDER BY id DESC LIMIT 1", id);
+    const open = await one(env, "SELECT id FROM reports WHERE car_id=? AND open=1 LIMIT 1", id);
+    let st = last ? last.status : "fit"; if (!open && ["reported", "acknowledged"].includes(st)) st = "fit";   // no report left to act on
+    const km = await one(env, "SELECT MAX(km) km FROM (SELECT km FROM returns WHERE car_id=? UNION ALL SELECT km FROM inspections WHERE car_id=? AND km IS NOT NULL)", id, id);
+    await run(env, "UPDATE cars SET status=?, last_km=? WHERE id=?", st, km ? km.km : null, id);
+  }
+  return reps.length + insp.length + rets.length + evs.length + nts.length + room.length;
 }
 
 /* ---------- phone approval ---------- */
