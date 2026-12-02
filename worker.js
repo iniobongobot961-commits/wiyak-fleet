@@ -73,6 +73,7 @@ function setup(env) {
     `CREATE TABLE IF NOT EXISTS notice_reads(notice_id INTEGER, uid INTEGER, ack_at INTEGER, PRIMARY KEY(notice_id, uid))`,
     `CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS mroom(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT UNIQUE, uid INTEGER, p256dh TEXT, auth TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS motiv(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, by_name TEXT, text TEXT, src TEXT, tr TEXT, deleted INTEGER DEFAULT 0, created INTEGER)`
   ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0"]
       .map(q => env.DB.prepare(q).run().catch(() => {}))))
@@ -165,7 +166,7 @@ async function serveMedia(req, env, key) {
   return new Response(obj.body, { status, headers: h });
 }
 
-async function api(req, env, url) {
+async function api(req, env, url, ctx) {
   const q = url.searchParams, p = url.pathname.replace(/\/+$/, ""), POST = req.method === "POST";
   await setup(env);
 
@@ -466,7 +467,7 @@ async function api(req, env, url) {
     if (!title && !text && !b.voice) throw new E("Write a message or record a voice note.");
     const days = Math.max(1, Math.min(60, +b.days || 3)), remind = b.important ? Math.max(30, Math.min(1440, +b.remind || 120)) : 0;
     const r = await run(env, "INSERT INTO notices(uid,by_name,title,body,audience,important,remind_min,created,expires) VALUES(?,?,?,?,?,?,?,?,?)",
-      u.id, u.name, title || "Message from management", text, aud, b.important ? 1 : 0, remind, now(), now() + days * 864e5);
+      u.id, u.name, title || "Update from management", text, aud, b.important ? 1 : 0, remind, now(), now() + days * 864e5);
     return json({ id: r.meta.last_row_id });
   }
   if (p === "/api/notices" && !POST) {   // my active announcements
@@ -489,10 +490,34 @@ async function api(req, env, url) {
   if (p === "/api/notices/who") {
     need(u, ["admin"]);
     const n = await one(env, "SELECT * FROM notices WHERE id=?", +q.get("id") || 0); if (!n) throw new E("Not found", 404);
-    const people = await all(env, `SELECT us.id, us.name, us.phone, us.role, r.ack_at FROM users us LEFT JOIN notice_reads r ON r.uid=us.id AND r.notice_id=? WHERE us.active=1 AND us.role<>'admin' ${n.audience === "all" ? "" : "AND us.role=?"} ORDER BY r.ack_at IS NULL DESC, us.name`, n.id, ...(n.audience === "all" ? [] : [n.audience]));
+    const people = await all(env, `SELECT us.id, us.name, us.phone, us.role, r.ack_at, EXISTS(SELECT 1 FROM push_subs ps WHERE ps.uid=us.id) push FROM users us LEFT JOIN notice_reads r ON r.uid=us.id AND r.notice_id=? WHERE us.active=1 AND us.role<>'admin' ${n.audience === "all" ? "" : "AND us.role=?"} ORDER BY r.ack_at IS NULL DESC, us.name`, n.id, ...(n.audience === "all" ? [] : [n.audience]));
     return json({ notice: n, people });
   }
   if (p === "/api/notices/end" && POST) { need(u, ["admin"]); const b = await body(req); await run(env, "UPDATE notices SET active=0 WHERE id=?", +b.id || 0); return json({ ok: true }); }
+
+  /* ---------- Push notifications: phones get Updates even when the app is closed ---------- */
+  if (p === "/api/push/key") { need(u); return json({ key: (await vapid(env)).pub }); }
+  if (p === "/api/push/sub" && POST) {
+    need(u);
+    const b = await body(req), ep = String(b.endpoint || ""), k = b.keys || {};
+    let host = ""; try { const x = new URL(ep); if (x.protocol === "https:") host = x.hostname; } catch (e) {}
+    if (!PUSH_HOSTS.some(h => host === h || host.endsWith("." + h)) || !/^[\w-]{80,100}$/.test(k.p256dh || "") || !/^[\w-]{16,30}$/.test(k.auth || "")) throw new E("This phone's notifications aren't supported.");
+    await run(env, "INSERT INTO push_subs(endpoint,uid,p256dh,auth,created) VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET uid=excluded.uid, p256dh=excluded.p256dh, auth=excluded.auth", ep, u.id, k.p256dh, k.auth, now());
+    return json({ ok: true });
+  }
+  if (p === "/api/push/unsub" && POST) { need(u); const b = await body(req); await run(env, "DELETE FROM push_subs WHERE endpoint=? AND uid=?", String(b.endpoint || ""), u.id); return json({ ok: true }); }
+  if (p === "/api/push/send" && POST) {   // sends to 40 phones per call; the sender's app keeps calling until next is null
+    need(u, ["admin"]);
+    const b = await body(req), n = await one(env, "SELECT * FROM notices WHERE id=?", +b.id || 0); if (!n) throw new E("Not found", 404);
+    if (!n.active || n.expires < now()) throw new E("This update has ended.");
+    const rem = !!b.remind, after = +b.after || 0;
+    const subs = await all(env, `SELECT ps.* FROM push_subs ps JOIN users us ON us.id=ps.uid WHERE ps.id>? AND us.active=1 AND us.role<>'admin' AND (?='all' OR us.role=?)${rem ? " AND NOT EXISTS (SELECT 1 FROM notice_reads r WHERE r.notice_id=? AND r.uid=us.id)" : ""} ORDER BY ps.id LIMIT ${PUSH_BATCH}`,
+      after, n.audience, n.audience, ...(rem ? [n.id] : []));
+    const text = n.body ? n.title + ": " + n.body.slice(0, 140) + (n.body.length > 140 ? "…" : "") : n.title + (n.audio ? " (voice message)" : "");
+    const msg = { title: rem ? "Reminder: please read this update" : n.important ? "⚠️ Important update from management" : "Update from WIYAK management", body: text, tag: "wy-nt-" + n.id, important: !!n.important, url: "/" };
+    const auth = {}, ok = await Promise.all(subs.map(s => pushOne(env, s, msg, url.origin, auth)));
+    return json({ sent: ok.filter(Boolean).length, next: subs.length === PUSH_BATCH ? subs[subs.length - 1].id : null });
+  }
 
   /* ---------- Drivers Corner (drivers only) ---------- */
   /* ---------- Management Room: chat for management only ---------- */
@@ -575,6 +600,52 @@ async function translateAll(env, text, src) {
   return out;
 }
 
+/* ---------- Web Push (VAPID + aes128gcm, done here with no outside service) ---------- */
+const PUSH_BATCH = 40;   // phones per request (the free plan allows 50 outside calls per request)
+const PUSH_HOSTS = ["fcm.googleapis.com", "push.services.mozilla.com", "push.apple.com", "notify.windows.com"];
+const te = s => new TextEncoder().encode(s);
+const b64u = b => { let s = ""; for (const c of new Uint8Array(b)) s += String.fromCharCode(c); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const unb64u = s => { s = String(s).replace(/-/g, "+").replace(/_/g, "/"); s += "===".slice((s.length + 3) % 4); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+const rawPub = j => cat([4], unb64u(j.x), unb64u(j.y));
+async function vapid(env) {   // the app's own push key, made once and kept in settings
+  let v = await getSetting(env, "vapid", null);
+  if (!v) {
+    const k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]), jwk = await crypto.subtle.exportKey("jwk", k.privateKey);
+    await run(env, "INSERT OR IGNORE INTO settings(k,v) VALUES('vapid',?)", JSON.stringify({ jwk, pub: b64u(rawPub(jwk)) }));
+    v = await getSetting(env, "vapid", null);
+  }
+  return v;
+}
+async function vapidHeader(env, endpoint, origin) {
+  const v = await vapid(env), key = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: v.jwk.x, y: v.jwk.y, d: v.jwk.d }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const part = o => b64u(te(JSON.stringify(o))), unsigned = part({ typ: "JWT", alg: "ES256" }) + "." + part({ aud: new URL(endpoint).origin, exp: Math.floor(now() / 1000) + 12 * 3600, sub: origin });
+  return `vapid t=${unsigned}.${b64u(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, te(unsigned)))}, k=${v.pub}`;
+}
+async function hkdf(salt, ikm, info, len) {
+  const k = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, k, len * 8));
+}
+async function encryptPush(sub, text) {   // RFC 8291
+  const ua = unb64u(sub.p256dh), auth = unb64u(sub.auth);
+  const uaKey = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: b64u(ua.slice(1, 33)), y: b64u(ua.slice(33, 65)) }, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]), as = rawPub(await crypto.subtle.exportKey("jwk", eph.publicKey));
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, eph.privateKey, 256));
+  const ikm = await hkdf(auth, shared, cat(te("WebPush: info\0"), ua, as), 32), salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, te("Content-Encoding: aes128gcm\0"), 16), nonce = await hkdf(salt, ikm, te("Content-Encoding: nonce\0"), 12);
+  const key = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, cat(te(text), [2])));
+  return cat(salt, [0, 0, 16, 0], [65], as, ct);
+}
+async function pushOne(env, s, msg, origin, authCache = {}) {
+  try {
+    const aud = new URL(s.endpoint).origin, auth = authCache[aud] ||= await vapidHeader(env, s.endpoint, origin);
+    const r = await fetch(s.endpoint, { method: "POST", headers: { Authorization: auth, "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "172800", Urgency: "high" }, body: await encryptPush(s, JSON.stringify(msg)) });
+    if (r.status === 404 || r.status === 410) await run(env, "DELETE FROM push_subs WHERE id=?", s.id);   // phone uninstalled or turned notifications off
+    return r.ok;
+  } catch (e) { return false; }
+}
+
 /* daily clean-up: delete morning-inspection media older than INSPECTION_KEEP_DAYS (keeps the record itself) */
 async function cleanup(env) {
   await setup(env);
@@ -590,7 +661,7 @@ export default {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/feed/")) { try { return await feed(env, url); } catch (e) { return new Response("Error", { status: 500 }); } }
     if (url.pathname.startsWith("/api/")) {
-      try { return await api(req, env, url); }
+      try { return await api(req, env, url, ctx); }
       catch (e) { return json({ error: e instanceof E ? e.message : "Something went wrong. Please try again." }, e instanceof E ? e.status : 500); }
     }
     if (!env.ASSETS) return new Response("Not found", { status: 404 });
