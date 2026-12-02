@@ -263,56 +263,108 @@ function viewBanner() { let b = document.getElementById("vbanner"); if (!VIEW) {
 function menu() {
   sheet(`<div class="row" style="margin-bottom:12px"><div style="flex:1"><b>${esc(ME.user.name)}</b><div class="small muted">${esc(ME.user.phone)} · ${ROLE[ME.user.role]}${ME.user.owner ? " · App admin" : ""}</div></div></div>
    ${ME.user.role === "admin" ? `<div class="small" style="font-weight:700;color:var(--muted);margin-bottom:6px">View the app as… (for testing)</div><div class="chips" style="margin-bottom:14px">${["admin", "driver", "pumc", "garage"].map(r => `<button class="chip ${role() === r ? "on" : ""}" onclick="setView('${r === "admin" ? "" : r}')">${ROLE[r]}</button>`).join("")}</div>` : ""}
-   ${ME.user.role !== "admin" ? `<button class="btn ghost full" style="margin-bottom:8px" onclick="closeSheet();${pushIsOn() ? "pushOff()" : "localStorage.removeItem('wy_push');pushOn()"}">${ic("megaphone")} Phone notifications: ${pushIsOn() ? "On" : "Off"}</button>` : ""}
+   ${`<button class="btn ghost full" style="margin-bottom:8px" onclick="closeSheet();${pushIsOn() ? "pushOff()" : "localStorage.removeItem('wy_push');pushOn()"}">${ic("megaphone")} Phone notifications: ${pushIsOn() ? "On" : "Off"}</button>`}
    ${ME.user.role !== "admin" ? `<button class="btn ghost full" style="margin-bottom:8px" onclick="SPEAK=!SPEAK;localStorage.setItem('wy_speak',SPEAK?'on':'off');closeSheet();toast(SPEAK?'Spoken alerts on':'Spoken alerts off')">${ic("speaker")} Spoken alerts: ${SPEAK ? "On" : "Off"}</button>` : ""}
    <button class="btn ghost full" onclick="closeSheet();shareApp()">Share the app link</button>
    <button class="btn ghost full" style="margin-top:8px" onclick="closeSheet();location.reload()">Refresh</button>
    <button class="btn red full" style="margin-top:8px" onclick="signOut()">Sign out</button>`);
 }
-function shareApp() { const url = location.origin + "/"; const t = "WIYAK Fleet app — open this link and sign in with your phone number and PIN:\n" + url;
+function shareApp() { const url = location.origin + "/"; const t = "WIYAK Fleet app — open this link and sign in with your name and phone number (or tap “New here? Create an account”):\n" + url;
   if (navigator.share) navigator.share({ title: "WIYAK Fleet", text: t }).catch(() => {}); else navigator.clipboard && navigator.clipboard.writeText(t).then(() => toast("Link copied")); }
-async function signOut() { clearInterval(NTT); NOTICES = []; paintNoticeBar(); await pushForget(); try { await api("/api/logout", { body: {} }); } catch (e) {} LOGROLE = ""; VIEW = ""; sessionStorage.removeItem("wy_view"); viewBanner(); TOKEN = ""; localStorage.removeItem("wy_tok"); ME = null; closeSheet(); start(); }
+async function signOut() { clearInterval(NTT); NOTICES = []; paintNoticeBar(); await pushForget(); try { await api("/api/logout", { body: {} }); } catch (e) {} LOGROLE = ""; SIGNUP = false; setWait(null); VIEW = ""; sessionStorage.removeItem("wy_view"); viewBanner(); TOKEN = ""; localStorage.removeItem("wy_tok"); ME = null; closeSheet(); start(); }
 
-/* ================= sign in ================= */
+/* ================= sign in: name + phone, no PIN. A new phone waits once for a manager's approval ================= */
+const DEV = localStorage.getItem("wy_dev") || (() => { const d = [...crypto.getRandomValues(new Uint8Array(20))].map(x => x.toString(16).padStart(2, "0")).join(""); localStorage.setItem("wy_dev", d); return d; })();
+const LOGO = `<svg class="logo" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#0b2a5b"/><path d="M12 18l9 28 8-20 8 20 9-28" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="51" cy="15" r="5" fill="#e8c463"/></svg>`;
+const RSEL = [["driver", "car", "Driver", "Car checks, reports, km", ""], ["pumc", "park", "PUMC", "Foreman: reports & cars", ""],
+  ["garage", "wrench", "Garage", "Receive & repair cars", ""], ["admin", "chart", "Management", "Whole fleet & people", "dark"]];
+let LOGROLE = "", SIGNUP = false, WAITT = null;
+const getWait = () => { try { return JSON.parse(localStorage.getItem("wy_wait") || "null"); } catch (e) { return null; } };
+const setWait = w => w ? localStorage.setItem("wy_wait", JSON.stringify(w)) : localStorage.removeItem("wy_wait");
+function pickRole(r) { LOGROLE = r; SIGNUP = false; start(); }
+function goSignup() { SIGNUP = true; start(); }
 async function start() {
-  clearInterval(POLL);
+  clearInterval(POLL); clearInterval(WAITT);
   if (!TOKEN) {
     document.getElementById("hdr").hidden = true; document.getElementById("tabs").hidden = true;
+    if (getWait()) return vWait();
     let setup = false; try { setup = (await api("/api/setup")).needsSetup; } catch (e) {}
+    if (SIGNUP && !setup) return vSignup();
     if (!setup && !LOGROLE) {
-      V.innerHTML = `<div class="login"><svg class="logo" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#0b2a5b"/><path d="M12 18l9 28 8-20 8 20 9-28" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="51" cy="15" r="5" fill="#e8c463"/></svg>
-        <h2 style="text-align:center;margin-bottom:2px">WIYAK Fleet</h2><p class="muted" style="text-align:center;margin-top:0">Choose how you want to sign in</p>
-        <div class="roles">${RSEL.map(([k, i, l, d, c]) => `<button class="rolebtn ${c}" onclick="pickRole('${k}')"><i>${ic(i)}</i><div><b>${l}</b><span>${d}</span></div></button>`).join("")}</div></div>`;
+      V.innerHTML = `<div class="login">${LOGO}<h2 style="text-align:center;margin-bottom:2px">WIYAK Fleet</h2><p class="muted" style="text-align:center;margin-top:0">Choose how you want to sign in</p>
+        <div class="roles">${RSEL.map(([k, i, l, d, c]) => `<button class="rolebtn ${c}" onclick="pickRole('${k}')"><i>${ic(i)}</i><div><b>${l}</b><span>${d}</span></div></button>`).join("")}</div>
+        <button class="btn ghost full" style="margin-top:16px" onclick="goSignup()">New here? Create an account</button></div>`;
       return;
     }
     const R = RSEL.find(r => r[0] === LOGROLE);
-    V.innerHTML = `<div class="login"><svg class="logo" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#0b2a5b"/><path d="M12 18l9 28 8-20 8 20 9-28" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="51" cy="15" r="5" fill="#e8c463"/></svg>
-      <h2 style="text-align:center;margin-bottom:2px">${setup ? "WIYAK Fleet" : R[2] + " sign in"}</h2><p class="muted" style="text-align:center;margin-top:0">${setup ? "First-time setup: create the management account" : "Enter your phone number and PIN"}</p>
+    V.innerHTML = `<div class="login">${LOGO}<h2 style="text-align:center;margin-bottom:2px">${setup ? "WIYAK Fleet" : R[2] + " sign in"}</h2><p class="muted" style="text-align:center;margin-top:0">${setup ? "First-time setup: create the management account" : "Enter your name and phone number"}</p>
       <div class="card"><form onsubmit="event.preventDefault();doLogin(this,${setup})">
-       ${setup ? `<label class="f">Your name<input name="name" required autocomplete="name"></label>` : ""}
+       <label class="f">Your name<input name="name" required autocomplete="name" maxlength="60"></label>
        <label class="f">Phone number<input name="phone" type="tel" inputmode="tel" required placeholder="+965 5xxx xxxx" autocomplete="tel"></label>
-       <label class="f">${setup ? "Choose a 4–6 digit PIN" : "PIN"}<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" required autocomplete="current-password"></label>
        <p class="err"></p><button class="btn full">${setup ? "Create account" : "Sign in"}</button></form></div>
-      ${setup ? "" : `<button class="btn ghost full" onclick="pickRole('')">‹ Choose another sign-in</button><p class="small muted" style="text-align:center">No account or forgot your PIN? Ask management.</p>`}</div>`;
+      ${setup ? "" : `<button class="btn ghost full" onclick="goSignup()">New here? Create an account</button><button class="btn ghost full" style="margin-top:8px" onclick="pickRole('')">‹ Choose another sign-in</button><p class="small muted" style="text-align:center">No PIN needed. The first time you use a new phone, a manager approves it once.</p>`}</div>`;
     return;
   }
   try { ME = await api("/api/me"); } catch (e) { if (!TOKEN) return; V.innerHTML = `<div class="card"><p>${esc(e.message)}</p><button class="btn" onclick="start()">Try again</button></div>`; return; }
+  if (!localStorage.getItem("wy_trust_" + ME.user.id)) api("/api/device/trust", { body: { dev: DEV } }).then(() => localStorage.setItem("wy_trust_" + ME.user.id, "1")).catch(() => {});   // remember this phone
   document.getElementById("hdr").hidden = false; document.getElementById("tabs").hidden = false;
   if (ME.user.role !== "admin") VIEW = "";
   document.getElementById("who").textContent = ME.user.name + " · " + ROLE[role()]; viewBanner();
   if (!location.hash || !allowed(page())) location.hash = "#" + TABS[role()][0][0]; else render();
-  if (ME.user.role !== "admin" && pushIsOn()) pushOn(true);
+  if (pushIsOn()) pushOn(true);
   POLL = setInterval(poll, 15000); clearInterval(NTT); NTT = setInterval(checkNotices, 60000); setTimeout(checkNotices, 1200);
 }
-const RSEL = [["driver", "car", "Driver", "Car checks, reports, km", ""], ["pumc", "park", "PUMC", "Foreman: reports & cars", ""],
-  ["garage", "wrench", "Garage", "Receive & repair cars", ""], ["admin", "chart", "Management", "Whole fleet & people", "dark"]];
-let LOGROLE = "";
-function pickRole(r) { LOGROLE = r; start(); }
-async function doLogin(f, setup) {
-  const el = n => f.elements.namedItem(n), er = f.querySelector(".err"), b = f.querySelector("button"); er.textContent = ""; b.disabled = true;
-  try { const j = await api(setup ? "/api/setup" : "/api/login", { body: { name: el("name") ? el("name").value : "", phone: el("phone").value, pin: el("pin").value, role: setup ? "admin" : LOGROLE } });
-    TOKEN = j.token; localStorage.setItem("wy_tok", TOKEN); location.hash = ""; start(); }
+function signedIn(token) { TOKEN = token; localStorage.setItem("wy_tok", TOKEN); setWait(null); clearInterval(WAITT); location.hash = ""; start(); }
+async function doLogin(f, setup, rescue) {
+  const el = n => f.elements.namedItem(n), er = f.querySelector(".err"), b = f.querySelector("button.btn.full"); er.textContent = ""; b.disabled = true;
+  try { const j = await api(setup ? "/api/setup" : "/api/login", { body: { name: el("name").value, phone: el("phone").value, role: setup ? "admin" : LOGROLE, dev: DEV, rescue } });
+    if (j.token) return signedIn(j.token);
+    setWait({ key: j.key, name: j.name, signup: !!j.signup, rescue: !!j.rescue, phone: el("phone").value, typed: el("name").value, role: LOGROLE }); vWait(); }
   catch (e) { er.textContent = e.message; b.disabled = false; }
+}
+function vSignup() {
+  V.innerHTML = `<div class="login">${LOGO}<h2 style="text-align:center;margin-bottom:2px">Create an account</h2><p class="muted" style="text-align:center;margin-top:0">Management will check and approve it</p>
+    <div class="card"><form onsubmit="event.preventDefault();doSignup(this)">
+     <label class="f">Your full name<input name="name" required autocomplete="name" maxlength="60"></label>
+     <label class="f">Phone number<input name="phone" type="tel" inputmode="tel" required placeholder="+965 5xxx xxxx" autocomplete="tel"></label>
+     <div class="small" style="font-weight:500;color:var(--muted);margin-bottom:6px">I am…</div>
+     <div class="chips srole" style="margin-bottom:14px">${RSEL.map(([k, , l]) => `<button type="button" class="chip ${LOGROLE === k ? "on" : ""}" data-v="${k}" onclick="pickChip(this)">${k === "pumc" ? "PUMC / Foreman" : l}</button>`).join("")}</div>
+     <p class="err"></p><button class="btn full">Send my request</button></form></div>
+    <button class="btn ghost full" onclick="pickRole('')">‹ Back to sign in</button><p class="small muted" style="text-align:center">No PIN to remember. Once approved, the app opens on this phone by itself.</p></div>`;
+}
+async function doSignup(f) {
+  const el = n => f.elements.namedItem(n), er = f.querySelector(".err"), b = f.querySelector("button.btn.full"), r = f.querySelector(".srole .chip.on"); er.textContent = "";
+  if (!r) { er.textContent = "Please choose who you are."; return; }
+  b.disabled = true;
+  try { const j = await api("/api/signup", { body: { name: el("name").value, phone: el("phone").value, role: r.dataset.v, dev: DEV } });
+    setWait({ key: j.key, name: j.name, signup: true, role: r.dataset.v }); vWait(); }
+  catch (e) { er.textContent = e.message; b.disabled = false; }
+}
+function vWait(msg) {
+  const w = getWait(); if (!w) return start();
+  V.innerHTML = `<div class="login">${LOGO}<div class="card" style="text-align:center">
+    <h2 style="margin:8px 0 4px">${w.signup ? "Request sent" : "Waiting for approval"}</h2>
+    <p>${w.signup ? `Thank you, ${esc(String(w.name || "").split(" ")[0])}. A manager will check your details and approve your account as <b>${esc(ROLE[w.role] || "")}</b>.` : `This is a new phone for <b>${esc(w.name || "")}</b>. A manager needs to approve it once.`}</p>
+    <p class="small muted" id="wstate">${msg || "Checking… The app opens by itself as soon as you're approved. You can close it and come back later."}</p>
+    <div class="prog"><div style="width:35%;animation:wy 1.4s ease-in-out infinite alternate"></div></div>
+    ${w.rescue ? `<button class="lnk" style="margin-top:10px" onclick="rescueIn()">App admin? Use your rescue code</button>` : ""}</div>
+    <button class="btn ghost full" onclick="cancelWait()">Cancel</button></div><style>@keyframes wy{from{margin-left:0}to{margin-left:65%}}</style>`;
+  clearInterval(WAITT); WAITT = setInterval(checkWait, 5000); checkWait();
+}
+async function checkWait() {
+  const w = getWait(); if (!w || TOKEN) { clearInterval(WAITT); return; } if (document.hidden) return;
+  try { const j = await api("/api/device/check", { body: { key: w.key } });
+    if (j.token) { toast("Approved ✓ Welcome!"); return signedIn(j.token); }
+    if (j.rejected || j.gone || j.expired) { clearInterval(WAITT); setWait(null);
+      V.innerHTML = `<div class="login">${LOGO}<div class="card" style="text-align:center"><h2 style="margin:8px 0">${j.rejected ? "Not approved" : "Request expired"}</h2>
+        <p>${j.rejected ? "Management didn't approve this request. If you think this is a mistake, please speak to management." : "Nobody approved it within a day. Please try again and let a manager know."}</p><button class="btn full" onclick="pickRole('')">Back to sign in</button></div></div>`; }
+  } catch (e) {}
+}
+function cancelWait() { clearInterval(WAITT); setWait(null); pickRole(""); }
+async function rescueIn() {
+  const w = getWait(), code = prompt("Enter your rescue code:"); if (!code) return;
+  try { const j = await api("/api/login", { body: { name: w.typed || w.name, phone: w.phone, role: w.role, dev: DEV, rescue: code } }); if (j.token) signedIn(j.token); }
+  catch (e) { toast(e.message); }
 }
 
 /* ================= tabs & router ================= */
@@ -327,9 +379,9 @@ const page = () => (location.hash.slice(1) || "").split("/")[0];
 const arg = () => decodeURIComponent((location.hash.slice(1) || "").split("/").slice(1).join("/"));
 const allowed = p => TABS[role()].some(t => t[0] === p) || EXTRA[role()].includes(p);
 window.addEventListener("hashchange", () => { closeSheet(); clearInterval(CHATT); render(); if (page() !== "room") window.scrollTo(0, 0); });
-let NEWREP = 0;
+let NEWREP = 0, NEWPPL = 0;
 function tabsHTML() {
-  return TABS[role()].map(([k, i, l]) => `<a href="#${k}" class="${page() === k ? "on" : ""}"><i>${ic(i)}</i>${l}${k === "board" && NEWREP ? `<span class="nb">${NEWREP}</span>` : ""}</a>`).join("");
+  return TABS[role()].map(([k, i, l]) => `<a href="#${k}" class="${page() === k ? "on" : ""}"><i>${ic(i)}</i>${l}${k === "board" && NEWREP ? `<span class="nb">${NEWREP}</span>` : k === "people" && NEWPPL ? `<span class="nb">${NEWPPL}</span>` : ""}</a>`).join("");
 }
 function render() {
   if (!ME) return;
@@ -346,6 +398,7 @@ async function poll() {
       if (fresh.length && fresh.length !== NEWREP) { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); toast(`New report: ${fresh[0].plate} – ${(ME.cats[fresh[0].cat] || {}).label || fresh[0].cat}`); }
       NEWREP = fresh.length; document.title = (NEWREP ? `(${NEWREP}) ` : "") + "WIYAK Fleet"; document.getElementById("tabs").innerHTML = tabsHTML(); } catch (e) {}
   }
+  if (ME.user.role === "admin") { try { const n = (await api("/api/users/pending")).n; if (n !== NEWPPL) { if (n > NEWPPL && navigator.vibrate) navigator.vibrate(150); NEWPPL = n; document.getElementById("tabs").innerHTML = tabsHTML(); if (page() === "people") vPeople(); } } catch (e) {} }
   if (["board", "garage", "dash", "km", "insp"].includes(page())) { const y = scrollY; await ({ board: vBoard, garage: vGarage, dash: vDash, km: vKm, insp: vInsp }[page()])(arg(), true); scrollTo(0, y); }
 }
 
@@ -682,11 +735,41 @@ function riskHTML(L) {
     : `<p class="small muted" style="margin:0">No repeat problems. A car appears here after 2+ reports in 30 days or 2+ garage visits in 90 days (High risk at 3+).</p>`}</div>`;
 }
 async function vPeople() {
-  try { const j = await api("/api/users"); CACHE.users = j.users;
-    const grp = r => j.users.filter(u => u.role === r);
-    V.innerHTML = `<h2>People</h2><button class="btn full" style="margin-bottom:12px" onclick="personForm()">Add a person</button>
+  try { const [j, rq] = await Promise.all([api("/api/users"), api("/api/requests")]); CACHE.users = j.users;
+    const grp = r => j.users.filter(u => u.role === r && !u.pending), wait = j.users.filter(u => u.pending).sort((a, b) => b.created - a.created);
+    NEWPPL = wait.length + rq.phones.length; document.getElementById("tabs").innerHTML = tabsHTML();
+    const own = true, pushCard = PUSH_OK() && !pushIsOn() && Notification.permission !== "denied" ? `<div class="notice">Get a phone notification when someone signs up or signs in on a new phone. <button class="btn sm" style="margin-left:6px" onclick="localStorage.removeItem('wy_push');pushOn()">Turn on</button></div>` : "";
+    const phoneHTML = rq.phones.map(d => `<div class="card" style="border-left:5px solid var(--blue)">
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div style="min-width:0"><b>${esc(d.name)}</b> <span class="small muted">· ${ROLE[d.role]}</span><div class="small muted">${esc(d.phone)} · ${ago(d.created)}</div></div><div class="row" style="flex-wrap:nowrap">${callBtns(d.phone)}</div></div>
+      <div class="small" style="margin-top:8px"><b>Signing in on a new phone.</b> Name typed: “${esc(d.typed)}”${d.typed.toLowerCase().split(" ")[0] !== d.name.toLowerCase().split(" ")[0] ? ` <span style="color:var(--red);font-weight:600">· doesn't match</span>` : ""}</div>
+      <p class="tiny muted" style="margin:4px 0 0">Not sure it's them? Call first.</p>
+      <div class="row" style="margin-top:10px"><button class="btn sm green" onclick="decidePhone(${d.id},1,this)">Approve this phone</button><button class="btn sm ghost" style="color:var(--red);border-color:var(--red)" onclick="decidePhone(${d.id},0,this)">Reject</button></div></div>`).join("");
+    const waitHTML = !wait.length && !rq.phones.length ? "" : `<h3 style="color:var(--red)">Waiting for approval (${wait.length + rq.phones.length})</h3>` + phoneHTML + wait.map(x => `<div class="card" style="border-left:5px solid var(--gold)">
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div style="min-width:0"><b>${esc(x.name)}</b><div class="small muted">${esc(x.phone)} · ${ago(x.created)}</div></div><div class="row" style="flex-wrap:nowrap">${callBtns(x.phone)}</div></div>
+      <div class="small" style="margin-top:8px">Signed up as <b>${ROLE[x.role]}</b>${x.role === "admin" ? ` <span class="ntag imp">Management</span>` : ""}</div>
+      ${own ? `<div class="row" style="margin-top:10px;flex-wrap:nowrap"><select id="ar${x.id}" style="flex:1;min-width:0;border:1px solid #d7d4cc;border-radius:10px;padding:8px;font-size:14px;background:#fff">${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${k === x.role ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <button class="btn sm green" onclick="approve(${x.id},this)">Approve</button><button class="btn sm ghost" style="color:var(--red);border-color:var(--red)" onclick="rejectP(${x.id},'${esc(x.name)}')">Reject</button></div>` : ""}</div>`).join("");
+    V.innerHTML = `<h2>People</h2>${pushCard}${waitHTML}<button class="btn full" style="margin:${wait.length ? "8px" : "0"} 0 12px" onclick="personForm()">Add a person</button>
      ${["admin", "pumc", "garage", "driver"].map(r => `<h3>${ROLE[r]} (${grp(r).length})</h3><div class="card">${grp(r).length ? grp(r).map(u => `<div class="item" onclick="personForm(${u.id})" style="cursor:pointer"><div class="grow"><b>${esc(u.name)}</b>${u.owner ? ` <span class="ntag">App admin</span>` : ""}${u.active ? "" : ` <span class="tiny" style="color:var(--red)">· deactivated</span>`}<div class="small muted">${esc(u.phone)}</div></div><span class="muted">›</span></div>`).join("") : `<p class="small muted" style="margin:0">None.</p>`}</div>`).join("")}`;
   } catch (e) { V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
+}
+async function decidePhone(id, ok, b) {
+  if (!ok && !confirm("Reject this sign-in?")) return;
+  b.disabled = true; try { await api("/api/device/decide", { body: { id, ok: !!ok } }); toast(ok ? "Approved ✓ Their app opens by itself" : "Rejected"); vPeople(); } catch (e) { toast(e.message); b.disabled = false; }
+}
+async function approve(id, b) {
+  const x = CACHE.users.find(u => u.id === id), role = document.getElementById("ar" + id).value;
+  if (role === "admin" && !confirm(`Approve ${x.name} as Management? They will see the whole fleet, all people and the Management Room.`)) return;
+  b.disabled = true;
+  try { await api("/api/users/approve", { body: { id, role } }); const first = x.name.split(" ")[0];
+    sheet(`<div style="text-align:center"><span class="tk on" style="width:52px;height:52px;margin:6px auto 0">${ic("check")}</span><h2 style="margin-top:12px">${esc(x.name)} is approved</h2><p class="muted">${ROLE[role]}</p></div>
+      <p class="small">Let them know they can sign in now:</p><div class="row" style="justify-content:center">${callBtns(x.phone, `Hello ${first}, your WIYAK Fleet account is approved. If the app is still open on your phone, it opens by itself. Otherwise open ${location.origin}/ and sign in as ${ROLE[role]} with your name and phone number.`)}</div>
+      <button class="btn ghost full" style="margin-top:14px" onclick="closeSheet()">Done</button>`);
+    vPeople(); } catch (e) { toast(e.message); b.disabled = false; }
+}
+async function rejectP(id, name) {
+  if (!confirm(`Reject ${name}'s sign-up? Their request will be deleted.`)) return;
+  try { await api("/api/users/approve", { body: { id, reject: 1 } }); toast("Request rejected"); vPeople(); } catch (e) { toast(e.message); }
 }
 function personForm(id) {
   const u = id ? CACHE.users.find(x => x.id === id) : null;
@@ -695,11 +778,11 @@ function personForm(id) {
    <label class="f" style="margin-top:10px">Name<input id="pn" value="${esc(u ? u.name : "")}"></label>
    <label class="f">Phone number<input id="pp" type="tel" value="${esc(u ? u.phone : "")}" placeholder="+965 5xxx xxxx"></label>
    <label class="f">Role<select id="pr">${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${u ? (u.role === k ? "selected" : "") : (k === "driver" ? "selected" : "")}>${l}</option>`).join("")}</select></label>
-   <label class="f">${u ? "New PIN (leave empty to keep)" : "PIN (4–6 digits) – tell them privately"}<input id="ppin" inputmode="numeric" maxlength="6"></label>
-   ${u ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="pact" ${u.active ? "checked" : ""}> Account active</label>` : ""}
+   ${u ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="pact" ${u.active ? "checked" : ""}> Account active</label>
+     <label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="pout"> Sign out of all phones (e.g. lost phone). Their next phone needs approval.</label>` : `<p class="small muted" style="margin-top:-4px">No PIN needed. The first time they sign in on their phone, a manager approves it in People.</p>`}
    <p class="err" id="perr"></p><button class="btn full" id="pgo">${u ? "Save" : "Add person"}</button><button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Cancel</button>`);
   box.querySelector("#pgo").onclick = async e => { e.target.disabled = true;
-    try { await api("/api/users", { body: { id: u ? u.id : undefined, name: document.getElementById("pn").value, phone: document.getElementById("pp").value, role: document.getElementById("pr").value, pin: document.getElementById("ppin").value, active: u ? document.getElementById("pact").checked : true } });
+    try { await api("/api/users", { body: { id: u ? u.id : undefined, name: document.getElementById("pn").value, phone: document.getElementById("pp").value, role: document.getElementById("pr").value, signout: u ? document.getElementById("pout").checked : false, active: u ? document.getElementById("pact").checked : true } });
       closeSheet(); toast("Saved ✓"); vPeople(); } catch (err) { document.getElementById("perr").textContent = err.message; e.target.disabled = false; } };
 }
 function vMore() {
@@ -710,7 +793,7 @@ function vMore() {
     <button class="btn" style="margin-top:8px" onclick="saveContacts(this)">Save contacts</button></div>
    <div class="card" id="feedcard"><b>Connect the foreman's spreadsheet</b><p class="small muted">Live links the spreadsheet can read. Keep them private: anyone with a link can see the data.</p><div id="feedlinks" class="small muted">Loading…</div></div>
    <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
-   <div class="card"><b>Invite people</b><p class="small muted">Add each person under People with their phone number, role and a PIN. Then send them the app link.</p><button class="btn ghost" onclick="shareApp()">Share the app link</button></div>`;
+   <div class="card"><b>Invite people</b><p class="small muted">Send people the app link. They tap “New here? Create an account”, and management approves them under People. No PINs.</p><button class="btn ghost" onclick="shareApp()">Share the app link</button></div>`;
   loadFeed();
 }
 async function loadFeed(renew) {
