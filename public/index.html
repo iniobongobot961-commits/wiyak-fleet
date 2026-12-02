@@ -760,8 +760,49 @@ async function vDash(_, quiet) {
      <div class="tiles">${t("reported", "Reported")}${t("acknowledged", "PUMC notified")}${t("pumc_hold", "At PUMC, awaiting")}${t("sent_garage", "Sent to garage")}${t("in_garage", "In garage")}${t("returned", "Back from garage")}</div>
      ${riskHTML(j.risk)}
      <h3>Today</h3><div class="tiles"><a class="stat" href="#board"><b>${j.today.reports}</b><span>Reports</span></a><a class="stat" href="#insp"><b>${j.today.inspections}</b><span>Inspections</span></a><a class="stat" href="#km"><b>${j.today.returns}</b><span>Cars returned</span></a><a class="stat" href="#km"><b>${(j.today.km || 0).toLocaleString()}</b><span>Km driven</span></a></div>
-     <h3>Latest activity</h3><div class="card timeline">${j.events.map(e => `<div class="ev" style="--c:${(ST[e.status] || ST.fit)[1]}"><b class="small">${esc(e.plate)} · ${esc(e.action)}</b><div class="tiny muted">${esc(e.name)} · ${ago(e.created)}</div>${e.note ? `<div class="small">${esc(e.note)}</div>` : ""}${e.audio ? `<div class="tiny" style="color:var(--blue)">Voice note · open the car to listen</div>` : ""}</div>`).join("") || `<p class="small muted" style="margin:0">Nothing yet.</p>`}</div>`;
+     <h3>Latest activity</h3>${activityHTML(j.events)}`;
+    if (ACTTAB) { const el = document.getElementById("actslides"); if (el) el.scrollLeft = el.clientWidth + 16; }
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
+}
+/* Latest activity: two slides. Complaints = what drivers reported. Status = where each car is now, in plain words */
+let ACTTAB = 0;
+const STATUS_WORDS = {
+  reported: "Reported by driver – waiting for PUMC", acknowledged: "Acknowledged by PUMC – awaiting to be sent to garage",
+  pumc_hold: "At PUMC – awaiting to be sent to garage", sent_garage: "Sent to garage", in_garage: "Received at garage – being repaired",
+  returned: "Repaired – returned to PUMC, waiting for final check", fit: "Returned to PUMC – fit for use ✓", retired: "Removed from fleet" };
+function activityHTML(E) {
+  const groups = [], open = {};
+  for (const e of E) {   // newest first; one group = one repair of one car
+    let g = open[e.car_id];
+    if (g && e.status === "fit" && /fit for use|Returned to fleet/i.test(e.action)) g = null;
+    if (!g) { g = { items: [], latest: !open[e.car_id] }; open[e.car_id] = g; groups.push(g); }
+    g.items.push(e);
+  }
+  const complaints = groups.map(g => { const rep = g.items.find(e => /^Reported:/.test(e.action)); if (!rep) return null;
+    const pumcNote = g.items.filter(e => e !== rep && e.note).map(e => e.note).pop();
+    return { rep, top: g.items[0], text: rep.note || pumcNote || "", what: rep.action.replace(/^Reported:\s*/, "") }; }).filter(Boolean);
+  const status = groups.filter(g => g.latest && (g.items.some(e => /^Reported:/.test(e.action)) || g.items[0].status !== "fit"));
+  const none = t => `<p class="small muted" style="margin:6px 0">${t}</p>`;
+  const cHTML = complaints.length ? complaints.map(({ rep, top, text, what }) => `<a class="item" href="#car/${rep.car_id}" style="text-decoration:none;color:inherit;align-items:flex-start">
+      <span style="font-size:18px">⚠️</span><div class="grow">${plate(rep.plate)} <b class="small">${esc(text || what)}</b>
+      ${text ? `<div class="tiny muted">${esc(what)}</div>` : ""}<div class="small" style="margin-top:3px">Reported by <b>${esc(rep.name)}</b> <span class="muted">· ${ago(rep.created)}</span>${rep.audio ? ` <span class="tiny" style="color:var(--blue)">· voice note</span>` : ""}</div>
+      <div class="tiny" style="margin-top:3px;color:${(ST[top.status] || ST.fit)[1]};font-weight:600">Now: ${esc(STATUS_WORDS[top.status] || top.action)}</div></div></a>`).join("") : none("No complaints yet.");
+  const sHTML = status.length ? status.map(({ items }) => { const t = items[0], rep = items.find(e => /^Reported:/.test(e.action));
+      return `<a class="item" href="#car/${t.car_id}" style="text-decoration:none;color:inherit;align-items:flex-start;border-left:5px solid ${(ST[t.status] || ST.fit)[1]};padding-left:10px">
+      <div class="grow">${plate(t.plate)}<div class="small" style="margin-top:4px;font-weight:700;color:${(ST[t.status] || ST.fit)[1]}">${esc(STATUS_WORDS[t.status] || t.action)}</div>
+      <div class="tiny muted">${esc(t.action)} by ${esc(t.name)} · ${ago(t.created)}${t.note ? ` · “${esc(t.note)}”` : ""}</div>
+      ${rep ? `<div class="tiny" style="margin-top:3px">Complaint: ${esc(rep.note || items.filter(e => e !== rep && e.note).map(e => e.note).pop() || rep.action.replace(/^Reported:\s*/, ""))}</div>` : ""}</div></a>`; }).join("") : none("No cars being repaired right now.");
+  return `<div class="card" style="padding:10px 12px">
+    <div class="chips" id="acttabs" style="margin-bottom:8px">${["Complaints (" + complaints.length + ")", "Status (" + status.length + ")"].map((l, i) => `<button type="button" class="chip ${i === ACTTAB ? "on" : ""}" onclick="actTab(${i})">${l}</button>`).join("")}</div>
+    <div id="actslides" onscroll="actScroll(this)" style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;gap:16px">
+      <div style="flex:0 0 100%;scroll-snap-align:start;min-width:0">${cHTML}</div><div style="flex:0 0 100%;scroll-snap-align:start;min-width:0">${sHTML}</div></div>
+    <p class="tiny muted" style="text-align:center;margin:8px 0 0">Swipe for ${ACTTAB ? "Complaints" : "Status"} ↔</p></div>`;
+}
+function actTab(i) { const el = document.getElementById("actslides"); if (el) el.scrollTo({ left: i * (el.clientWidth + 16), behavior: "smooth" }); }
+function actScroll(el) {
+  const i = Math.round(el.scrollLeft / (el.clientWidth + 16)); if (i === ACTTAB) return; ACTTAB = i;
+  document.querySelectorAll("#acttabs .chip").forEach((c, k) => c.classList.toggle("on", k === i));
+  const h = el.nextElementSibling; if (h) h.textContent = `Swipe for ${i ? "Complaints" : "Status"} ↔`;
 }
 const riskLine = r => `${r.r30} report${r.r30 === 1 ? "" : "s"} in 30 days · ${r.g90} garage visit${r.g90 === 1 ? "" : "s"} in 90 days${r.top && r.top.length ? " · mostly " + r.top.map(t => esc(t.label.split(" (")[0])).join(", ") : ""}`;
 const riskTag = r => r && r.level ? `<span class="badge" style="--c:${r.level === "high" ? "var(--red)" : "var(--gold)"}">${r.level === "high" ? "High risk" : "Watch"}</span>` : "";
