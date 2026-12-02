@@ -51,7 +51,6 @@ const cleanPhone = p => {   // Kuwait-friendly: "5xxx xxxx", "965 5xxx xxxx", "0
 const phoneVariants = p => { const c = cleanPhone(p), n = c.replace(/\D/g, ""); return [...new Set([c, n, n.length === 11 && n.startsWith("965") ? n.slice(3) : n])]; };
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 const rand = n => hex(crypto.getRandomValues(new Uint8Array(n)));
-const hashPin = async (salt, pin) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + pin)));
 async function body(req) { try { return await req.json(); } catch (e) { return {}; } }
 
 let ready = null;
@@ -73,9 +72,12 @@ function setup(env) {
     `CREATE TABLE IF NOT EXISTS notice_reads(notice_id INTEGER, uid INTEGER, ack_at INTEGER, PRIMARY KEY(notice_id, uid))`,
     `CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS mroom(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, name TEXT, role TEXT, text TEXT, photo INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS devices(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, hash TEXT, created INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS ix_dev ON devices(hash, uid)`,
+    `CREATE TABLE IF NOT EXISTS dreq(id INTEGER PRIMARY KEY AUTOINCREMENT, khash TEXT UNIQUE, dhash TEXT, uid INTEGER, typed TEXT, kind TEXT, status TEXT DEFAULT 'pending', decided_by TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT UNIQUE, uid INTEGER, p256dh TEXT, auth TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS motiv(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, by_name TEXT, text TEXT, src TEXT, tr TEXT, deleted INTEGER DEFAULT 0, created INTEGER)`
-  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0"]
+  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN pending INTEGER DEFAULT 0"]
       .map(q => env.DB.prepare(q).run().catch(() => {}))))
     // the person who set the app up is the App admin (builder)
     .then(() => env.DB.prepare("UPDATE users SET owner=1 WHERE id=(SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE owner=1)").run().catch(() => {}))
@@ -94,7 +96,7 @@ async function who(req, env, q) {
   return u ? { ...u, token: tok } : null;
 }
 const need = (u, roles) => { if (!u) throw new E("Please sign in.", 401); if (roles && !roles.includes(u.role)) throw new E("Your account can't do that.", 403); return u; };
-const pubUser = u => ({ id: u.id, name: u.name, phone: u.phone, role: u.role, active: !!u.active, owner: !!u.owner });
+const pubUser = u => ({ id: u.id, name: u.name, phone: u.phone, role: u.role, active: !!u.active, owner: !!u.owner, pending: !!u.pending, created: u.created });
 async function carByPlate(env, plate) { const k = plateKey(plate); if (!k) throw new E("Please enter the plate number."); const c = await one(env, "SELECT * FROM cars WHERE pkey=?", k); if (!c) throw new E(`Car ${String(plate).toUpperCase()} isn't in the fleet list. Check the plate or ask management to add it.`, 404); return c; }
 async function logEvent(env, car, u, action, status, note) {
   return (await run(env, "INSERT INTO events(car_id,plate,uid,name,role,action,status,note,created) VALUES(?,?,?,?,?,?,?,?,?)", car.id, car.plate, u ? u.id : null, u ? u.name : "System", u ? u.role : "", action, status, note || "", now())).meta.last_row_id;
@@ -172,30 +174,65 @@ async function api(req, env, url, ctx) {
 
   /* ---------- sign-in ---------- */
   if (p === "/api/setup" && !POST) return json({ needsSetup: !(await one(env, "SELECT id FROM users LIMIT 1")) });
+  /* No PINs. People sign in with name + phone; the first time on a new phone, a manager approves it. That phone is then remembered. */
   if (p === "/api/setup" && POST) {
     if (await one(env, "SELECT id FROM users LIMIT 1")) throw new E("The app is already set up. Please sign in.", 403);
-    const b = await body(req), phone = cleanPhone(b.phone), name = String(b.name || "").trim().slice(0, 60), pin = String(b.pin || "");
-    if (!name || phone.length < 7 || !/^\d{4,6}$/.test(pin)) throw new E("Enter your name, phone number and a 4–6 digit PIN.");
-    const salt = rand(8);
-    const r = await run(env, "INSERT INTO users(phone,name,role,salt,pin,owner,created) VALUES(?,?,?,?,?,1,?)", phone, name, "admin", salt, await hashPin(salt, pin), now());
-    const token = rand(24); await run(env, "INSERT INTO sessions(token,uid,created) VALUES(?,?,?)", token, r.meta.last_row_id, now());
-    return json({ token });
+    const b = await body(req), phone = cleanPhone(b.phone), name = String(b.name || "").trim().slice(0, 60);
+    if (!name || phone.replace(/\D/g, "").length < 8) throw new E("Enter your name and phone number.");
+    if (!devOK(b.dev)) throw new E("Please refresh the page and try again.");
+    const r = await run(env, "INSERT INTO users(phone,name,role,owner,created) VALUES(?,?,?,1,?)", phone, name, "admin", now());
+    await trust(env, r.meta.last_row_id, b.dev);
+    return json({ token: await newSession(env, r.meta.last_row_id) });
   }
   if (p === "/api/login" && POST) {
-    const b = await body(req), phone = cleanPhone(b.phone), pin = String(b.pin || "");
-    const pv = phoneVariants(b.phone), u = await one(env, `SELECT * FROM users WHERE phone IN (${pv.map(() => "?").join(",")}) ORDER BY active DESC LIMIT 1`, ...pv);
-    if (!u || !u.active) throw new E("That phone number isn't registered. Ask management to add you.", 401);
-    if (u.lock_until > now()) throw new E(`Too many wrong PINs. Try again in ${Math.ceil((u.lock_until - now()) / 60000)} minutes.`, 429);
-    if (await hashPin(u.salt, pin) !== u.pin) {
-      const f = u.fails + 1; await run(env, "UPDATE users SET fails=?, lock_until=? WHERE id=?", f >= 5 ? 0 : f, f >= 5 ? now() + 15 * 60000 : 0, u.id);
-      throw new E(f >= 5 ? "Too many wrong PINs. Try again in 15 minutes." : "Wrong PIN. Please try again.", 401);
+    const b = await body(req); if (!devOK(b.dev)) throw new E("Please refresh the page and try again.");
+    const pv = phoneVariants(b.phone), x = await one(env, `SELECT * FROM users WHERE phone IN (${pv.map(() => "?").join(",")}) ORDER BY active DESC LIMIT 1`, ...pv);
+    const typed = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 60);
+    if (typed.length < 2) throw new E("Please enter your name.");
+    if (x && x.pending) return json({ waiting: true, signup: true, name: x.name, key: await askApproval(env, ctx, url.origin, x, typed, b.dev, true, true) });
+    if (!x || !x.active) throw new E("That phone number isn't registered. Tap “New here? Create an account” to sign up.", 401);
+    if (b.role && ROLES.includes(b.role) && b.role !== x.role) throw new E(`This number is registered as ${ROLE_LABEL[x.role]}. Go back and choose "${ROLE_LABEL[x.role]}".`, 403);
+    if (await trusted(env, x.id, b.dev)) return json({ token: await newSession(env, x.id), user: pubUser(x) });
+    if (b.rescue != null && x.owner) {   // App admin's emergency way in (Cloudflare variable RESCUE_CODE)
+      if (x.lock_until > now()) throw new E(`Too many wrong codes. Try again in ${Math.ceil((x.lock_until - now()) / 60000)} minutes.`, 429);
+      if (!env.RESCUE_CODE || String(b.rescue).trim() !== String(env.RESCUE_CODE).trim()) {
+        const f = x.fails + 1; await run(env, "UPDATE users SET fails=?, lock_until=? WHERE id=?", f >= 5 ? 0 : f, f >= 5 ? now() + 30 * 60000 : 0, x.id);
+        throw new E("That rescue code is wrong.", 401);
+      }
+      await run(env, "UPDATE users SET fails=0, lock_until=0 WHERE id=?", x.id); await trust(env, x.id, b.dev);
+      return json({ token: await newSession(env, x.id), user: pubUser(x) });
     }
-    await run(env, "UPDATE users SET fails=0, lock_until=0 WHERE id=?", u.id);
-    if (b.role && ROLES.includes(b.role) && b.role !== u.role) throw new E(`This number is registered as ${ROLE_LABEL[u.role]}. Go back and choose "${ROLE_LABEL[u.role]}".`, 403);
-    const token = rand(24); await run(env, "INSERT INTO sessions(token,uid,created) VALUES(?,?,?)", token, u.id, now());
-    return json({ token, user: pubUser(u) });
+    return json({ waiting: true, name: x.name, rescue: !!(x.owner && env.RESCUE_CODE), key: await askApproval(env, ctx, url.origin, x, typed, b.dev, false) });
+  }
+  if (p === "/api/signup" && POST) {   // anyone can ask for an account; management approves it
+    if (!(await one(env, "SELECT id FROM users LIMIT 1"))) throw new E("The app isn't set up yet.", 403);
+    const b = await body(req), phone = cleanPhone(b.phone), name = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 60), role = ROLES.includes(b.role) ? b.role : "";
+    if (!devOK(b.dev)) throw new E("Please refresh the page and try again.");
+    if (name.length < 2) throw new E("Please enter your full name.");
+    if (phone.replace(/\D/g, "").length < 8) throw new E("Please enter your phone number.");
+    if (!role) throw new E("Please choose who you are: Driver, PUMC, Garage or Management.");
+    const pv = phoneVariants(b.phone), x = await one(env, `SELECT * FROM users WHERE phone IN (${pv.map(() => "?").join(",")}) LIMIT 1`, ...pv);
+    if (x) throw new E(x.pending ? "Your request is already waiting for approval. Go back and sign in to wait for it." : x.active ? "This number already has an account. Go back and sign in." : "The account for this number was switched off. Please contact management.");
+    if ((await one(env, "SELECT COUNT(*) n FROM users WHERE pending=1 AND created>?", now() - 3600e3)).n >= 30) throw new E("Too many sign-ups right now. Please try again in an hour.", 429);
+    const r = await run(env, "INSERT INTO users(phone,name,role,active,pending,created) VALUES(?,?,?,0,1,?)", phone, name, role, now());
+    const nu = await one(env, "SELECT * FROM users WHERE id=?", r.meta.last_row_id);
+    return json({ waiting: true, signup: true, name, key: await askApproval(env, ctx, url.origin, nu, name, b.dev, true) });
+  }
+  if (p === "/api/device/check" && POST) {   // the waiting phone asks: approved yet?
+    const b = await body(req), r = await one(env, "SELECT * FROM dreq WHERE khash=?", await sha(String(b.key || "")));
+    if (!r || r.status === "used") return json({ gone: true });
+    if (r.status === "rejected") return json({ rejected: true });
+    if (r.status === "approved") {
+      const x = await one(env, "SELECT * FROM users WHERE id=? AND active=1", r.uid); if (!x) return json({ rejected: true });
+      await run(env, "UPDATE dreq SET status='used' WHERE id=?", r.id);
+      if (!(await one(env, "SELECT id FROM devices WHERE uid=? AND hash=?", x.id, r.dhash))) await run(env, "INSERT INTO devices(uid,hash,created) VALUES(?,?,?)", x.id, r.dhash, now());
+      return json({ token: await newSession(env, x.id), user: pubUser(x) });
+    }
+    if (now() - r.created > 864e5) return json({ expired: true });
+    return json({ waiting: true });
   }
   const u = await who(req, env, q);
+  if (p === "/api/device/trust" && POST) { need(u); const b = await body(req); await trust(env, u.id, b.dev); return json({ ok: true }); }
   if (p === "/api/logout" && POST) { if (u) await run(env, "DELETE FROM sessions WHERE token=?", u.token); return json({ ok: true }); }
   if (p === "/api/me") {
     need(u);
@@ -421,24 +458,44 @@ async function api(req, env, url, ctx) {
 
   /* ---------- people & settings (management) ---------- */
   if (p === "/api/users" && !POST) { need(u, ["admin"]); return json({ users: (await all(env, "SELECT * FROM users ORDER BY active DESC, role, name")).map(pubUser) }); }
+  if (p === "/api/users/pending") { need(u, ["admin"]);
+    const [a, b] = await Promise.all([one(env, "SELECT COUNT(*) n FROM users WHERE pending=1"), one(env, "SELECT COUNT(*) n FROM dreq d JOIN users us ON us.id=d.uid WHERE d.status='pending' AND d.kind='phone' AND d.created>? AND us.active=1", now() - 864e5)]);
+    return json({ n: a.n + b.n }); }
+  if (p === "/api/requests") {   // new-phone sign-ins waiting for approval
+    need(u, ["admin"]);
+    return json({ phones: await all(env, "SELECT d.id, d.typed, d.created, us.id uid, us.name, us.phone, us.role FROM dreq d JOIN users us ON us.id=d.uid WHERE d.status='pending' AND d.kind='phone' AND d.created>? AND us.active=1 ORDER BY d.id DESC LIMIT 100", now() - 864e5) });
+  }
+  if (p === "/api/device/decide" && POST) {
+    need(u, ["admin"]);
+    const b = await body(req), r = await one(env, "SELECT * FROM dreq WHERE id=? AND status='pending'", +b.id || 0); if (!r) throw new E("This request was already handled.", 404);
+    await run(env, "UPDATE dreq SET status=?, decided_by=? WHERE id=?", b.ok ? "approved" : "rejected", u.name, r.id);
+    return json({ ok: true });
+  }
+  if (p === "/api/users/approve" && POST) {
+    need(u, ["admin"]);
+    const b = await body(req), x = await one(env, "SELECT * FROM users WHERE id=? AND pending=1", +b.id || 0); if (!x) throw new E("This request was already handled.", 404);
+    if (b.reject) { await run(env, "UPDATE dreq SET status='rejected', decided_by=? WHERE uid=? AND status='pending'", u.name, x.id); await run(env, "DELETE FROM users WHERE id=?", x.id); return json({ ok: true }); }
+    const role = ROLES.includes(b.role) ? b.role : x.role;
+    await run(env, "UPDATE users SET active=1, pending=0, role=? WHERE id=?", role, x.id);
+    await run(env, "UPDATE dreq SET status='approved', decided_by=? WHERE uid=? AND status='pending'", u.name, x.id);   // their phone gets in by itself
+    return json({ ok: true, user: pubUser({ ...x, role, active: 1, pending: 0 }) });
+  }
   if (p === "/api/users" && POST) {
     need(u, ["admin"]);
     const b = await body(req), phone = cleanPhone(b.phone), role = ROLES.includes(b.role) ? b.role : "driver", name = String(b.name || "").trim().slice(0, 60);
     if (b.id) {
       const x = await one(env, "SELECT * FROM users WHERE id=?", +b.id); if (!x) throw new E("Person not found", 404);
+      if (x.pending) throw new E("Approve or reject this sign-up first.");
       if (x.id === u.id && (role !== "admin" || b.active === false)) throw new E("You can't remove your own management access.");
-      if (x.owner && !u.owner && (role !== "admin" || b.active === false || b.pin || (phone && phone !== x.phone))) throw new E("This is the App admin account. Only the App admin can change it.", 403);
+      if (x.owner && !u.owner && (role !== "admin" || b.active === false || b.signout || (phone && phone !== x.phone))) throw new E("This is the App admin account. Only the App admin can change it.", 403);
       if (phone && phone !== x.phone && await one(env, "SELECT id FROM users WHERE phone=?", phone)) throw new E("Another person already has that phone number.");
       await run(env, "UPDATE users SET name=?, phone=?, role=?, active=? WHERE id=?", name || x.name, phone || x.phone, role, b.active === false ? 0 : 1, x.id);
-      if (b.pin) { if (!/^\d{4,6}$/.test(String(b.pin))) throw new E("The PIN must be 4–6 digits."); const salt = rand(8); await run(env, "UPDATE users SET salt=?, pin=?, fails=0, lock_until=0 WHERE id=?", salt, await hashPin(salt, String(b.pin)), x.id); }
-      if (b.active === false) await run(env, "DELETE FROM sessions WHERE uid=?", x.id);
+      if (b.active === false || b.signout) { await run(env, "DELETE FROM sessions WHERE uid=?", x.id); await run(env, "DELETE FROM devices WHERE uid=?", x.id); }
       return json({ ok: true });
     }
     if (!name || phone.length < 7) throw new E("Enter the person's name and phone number.");
-    if (!/^\d{4,6}$/.test(String(b.pin || ""))) throw new E("Give them a 4–6 digit PIN.");
     if (await one(env, "SELECT id FROM users WHERE phone=?", phone)) throw new E("That phone number is already registered.");
-    const salt = rand(8);
-    await run(env, "INSERT INTO users(phone,name,role,salt,pin,created) VALUES(?,?,?,?,?,?)", phone, name, role, salt, await hashPin(salt, String(b.pin)), now());
+    await run(env, "INSERT INTO users(phone,name,role,created) VALUES(?,?,?,?)", phone, name, role, now());
     return json({ ok: true });
   }
   if (p === "/api/settings" && POST) {
@@ -598,6 +655,25 @@ async function translateAll(env, text, src) {
     } catch (e) {}
   }));
   return out;
+}
+
+/* ---------- phone approval ---------- */
+const sha = async s => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s))));
+const devOK = d => /^[a-f0-9]{32,64}$/.test(String(d || ""));
+async function newSession(env, uid) { const token = rand(24); await run(env, "INSERT INTO sessions(token,uid,created) VALUES(?,?,?)", token, uid, now()); return token; }
+async function trusted(env, uid, dev) { return devOK(dev) && !!(await one(env, "SELECT id FROM devices WHERE uid=? AND hash=?", uid, await sha(dev))); }
+async function trust(env, uid, dev) { if (devOK(dev) && !(await trusted(env, uid, dev))) await run(env, "INSERT INTO devices(uid,hash,created) VALUES(?,?,?)", uid, await sha(dev), now()); }
+async function askApproval(env, ctx, origin, x, typed, dev, signup, quiet) {
+  if ((await one(env, "SELECT COUNT(*) n FROM dreq WHERE uid=? AND status='pending' AND created>?", x.id, now() - 864e5)).n >= 4) throw new E("This number already has requests waiting. Please ask a manager to approve.", 429);
+  if ((await one(env, "SELECT COUNT(*) n FROM dreq WHERE created>?", now() - 3600e3)).n >= 80) throw new E("Too many requests right now. Please try again later.", 429);
+  const key = rand(20);
+  await run(env, "INSERT INTO dreq(khash,dhash,uid,typed,kind,status,created) VALUES(?,?,?,?,?,'pending',?)", await sha(key), await sha(dev), x.id, typed, signup ? "signup" : "phone", now());
+  if (!quiet) {
+    const subs = await all(env, "SELECT ps.* FROM push_subs ps JOIN users us ON us.id=ps.uid WHERE us.role='admin' AND us.active=1 LIMIT 40");
+    const msg = { title: signup ? "New sign-up request" : "Sign-in on a new phone", body: signup ? `${x.name} wants to join as ${ROLE_LABEL[x.role]}. Tap to approve.` : `${x.name} (${ROLE_LABEL[x.role]}) is signing in on a new phone. Tap to approve.`, tag: "wy-approve", url: "/#people" }, auth = {};
+    if (subs.length && ctx) ctx.waitUntil(Promise.all(subs.map(sb => pushOne(env, sb, msg, origin, auth))));
+  }
+  return key;
 }
 
 /* ---------- Web Push (VAPID + aes128gcm, done here with no outside service) ---------- */
