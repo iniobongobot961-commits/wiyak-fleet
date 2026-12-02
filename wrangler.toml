@@ -12,6 +12,10 @@ binding = "DB"
 database_name = "wiyak-fleet"
 database_id = "a4207a9e-8a3a-48a0-9259-25f9396b89fa"
 
+# Translations for Driver's Corner (free Cloudflare AI allowance)
+[ai]
+binding = "AI"
+
 [[r2_buckets]]
 binding = "MEDIA"
 bucket_name = "wiyak-fleet-media"
