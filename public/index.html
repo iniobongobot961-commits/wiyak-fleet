@@ -771,6 +771,19 @@ async function rejectP(id, name) {
   if (!confirm(`Reject ${name}'s sign-up? Their request will be deleted.`)) return;
   try { await api("/api/users/approve", { body: { id, reject: 1 } }); toast("Request rejected"); vPeople(); } catch (e) { toast(e.message); }
 }
+function delPerson(id) {
+  const u = CACHE.users.find(x => x.id === id); if (!u) return;
+  const canWipe = ME.user.owner && Date.now() - (u.created || 0) < 3 * 864e5;
+  const box = sheet(`<b>Delete ${esc(u.name)}?</b><p class="small muted">${esc(u.phone)} · ${ROLE[u.role]}</p>
+    <button class="btn ghost full" style="text-align:left;justify-content:flex-start;margin-top:6px" id="d1"><div><b style="display:block">Delete account only</b><span class="small muted" style="font-weight:400">For real people who leave. Their reports, car checks and km stay in the car history.</span></div></button>
+    ${canWipe ? `<button class="btn ghost full" style="text-align:left;justify-content:flex-start;margin-top:10px;border-color:var(--red)" id="d2"><div><b style="display:block;color:var(--red)">Delete account and everything they submitted</b><span class="small muted" style="font-weight:400">For test accounts. Removes their reports, car checks, km, photos, videos and voice notes. Cars go back to how they were.</span></div></button>` : `<p class="tiny muted" style="margin:10px 2px 0">“Delete everything” is only for test accounts: the App admin can use it on accounts less than 3 days old. Every deletion is recorded.</p>`}
+    <button class="btn ghost full" style="margin-top:14px" onclick="closeSheet()">Cancel</button>`);
+  const go = async wipe => {
+    if (!confirm(wipe ? `Delete ${u.name} AND everything they submitted? This can't be undone.` : `Delete ${u.name}'s account? Their history stays. This can't be undone.`)) return;
+    try { const j = await api("/api/users/delete", { body: { id, wipe } }); closeSheet(); toast(`${u.name} deleted${wipe ? ` · ${j.wiped} record${j.wiped === 1 ? "" : "s"} removed` : ""} ✓`); vPeople(); } catch (e) { toast(e.message); }
+  };
+  box.querySelector("#d1").onclick = () => go(false); if (canWipe) box.querySelector("#d2").onclick = () => go(true);
+}
 function personForm(id) {
   const u = id ? CACHE.users.find(x => x.id === id) : null;
   if (u && u.owner && !ME.user.owner) { sheet(`<b>${esc(u.name)}</b> <span class="ntag">App admin</span><p class="small muted">This person built and runs the app. Only they can change this account.</p><div class="row">${callBtns(u.phone)}</div><button class="btn ghost full" style="margin-top:12px" onclick="closeSheet()">Close</button>`); return; }
@@ -780,7 +793,8 @@ function personForm(id) {
    <label class="f">Role<select id="pr">${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${u ? (u.role === k ? "selected" : "") : (k === "driver" ? "selected" : "")}>${l}</option>`).join("")}</select></label>
    ${u ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="pact" ${u.active ? "checked" : ""}> Account active</label>
      <label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="pout"> Sign out of all phones (e.g. lost phone). Their next phone needs approval.</label>` : `<p class="small muted" style="margin-top:-4px">No PIN needed. The first time they sign in on their phone, a manager approves it in People.</p>`}
-   <p class="err" id="perr"></p><button class="btn full" id="pgo">${u ? "Save" : "Add person"}</button><button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Cancel</button>`);
+   <p class="err" id="perr"></p><button class="btn full" id="pgo">${u ? "Save" : "Add person"}</button><button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Cancel</button>
+   ${u && !u.owner && u.id !== ME.user.id ? `<button class="btn ghost full" style="margin-top:18px;color:var(--red);border-color:var(--red)" onclick="delPerson(${u.id})">Delete this person</button>` : ""}`);
   box.querySelector("#pgo").onclick = async e => { e.target.disabled = true;
     try { await api("/api/users", { body: { id: u ? u.id : undefined, name: document.getElementById("pn").value, phone: document.getElementById("pp").value, role: document.getElementById("pr").value, signout: u ? document.getElementById("pout").checked : false, active: u ? document.getElementById("pact").checked : true } });
       closeSheet(); toast("Saved ✓"); vPeople(); } catch (err) { document.getElementById("perr").textContent = err.message; e.target.disabled = false; } };
@@ -793,8 +807,16 @@ function vMore() {
     <button class="btn" style="margin-top:8px" onclick="saveContacts(this)">Save contacts</button></div>
    <div class="card" id="feedcard"><b>Connect the foreman's spreadsheet</b><p class="small muted">Live links the spreadsheet can read. Keep them private: anyone with a link can see the data.</p><div id="feedlinks" class="small muted">Loading…</div></div>
    <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
+   ${ME.user.owner ? `<div class="card"><b>Deletion record</b><p class="small muted">Every account deleted, by whom and when. Only you can see this, and it can't be erased.</p><div id="auditlist" class="small muted">Loading…</div></div>` : ""}
    <div class="card"><b>Invite people</b><p class="small muted">Send people the app link. They tap “New here? Create an account”, and management approves them under People. No PINs.</p><button class="btn ghost" onclick="shareApp()">Share the app link</button></div>`;
-  loadFeed();
+  loadFeed(); if (ME.user.owner) loadAudit();
+}
+async function loadAudit() {
+  const box = document.getElementById("auditlist"); if (!box) return;
+  try { const j = await api("/api/audit");
+    box.innerHTML = j.items.length ? j.items.map(a => `<div class="item"><div class="grow"><b style="color:var(--ink)">${esc(a.target)}</b> <span class="tiny">${esc(a.phone)} · ${ROLE[a.role] || ""}</span>
+      <div class="small" style="color:${/everything/.test(a.action) ? "var(--red)" : "var(--ink)"}">${esc(a.action)}${a.detail ? " · " + esc(a.detail) : ""}</div><div class="tiny muted">By ${esc(a.by_name)} · ${ago(a.created)}</div></div></div>`).join("") : "No deletions yet.";
+  } catch (e) { box.textContent = e.message; }
 }
 async function loadFeed(renew) {
   const box = document.getElementById("feedlinks"); if (!box) return;
