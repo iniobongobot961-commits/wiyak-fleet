@@ -263,6 +263,7 @@ function viewBanner() { let b = document.getElementById("vbanner"); if (!VIEW) {
 function menu() {
   sheet(`<div class="row" style="margin-bottom:12px"><div style="flex:1"><b>${esc(ME.user.name)}</b><div class="small muted">${esc(ME.user.phone)} · ${ROLE[ME.user.role]}${ME.user.owner ? " · App admin" : ""}</div></div></div>
    ${ME.user.role === "admin" ? `<div class="small" style="font-weight:700;color:var(--muted);margin-bottom:6px">View the app as… (for testing)</div><div class="chips" style="margin-bottom:14px">${["admin", "driver", "pumc", "garage"].map(r => `<button class="chip ${role() === r ? "on" : ""}" onclick="setView('${r === "admin" ? "" : r}')">${ROLE[r]}</button>`).join("")}</div>` : ""}
+   ${ME.user.role !== "admin" ? `<button class="btn ghost full" style="margin-bottom:8px" onclick="closeSheet();${pushIsOn() ? "pushOff()" : "localStorage.removeItem('wy_push');pushOn()"}">${ic("megaphone")} Phone notifications: ${pushIsOn() ? "On" : "Off"}</button>` : ""}
    ${ME.user.role !== "admin" ? `<button class="btn ghost full" style="margin-bottom:8px" onclick="SPEAK=!SPEAK;localStorage.setItem('wy_speak',SPEAK?'on':'off');closeSheet();toast(SPEAK?'Spoken alerts on':'Spoken alerts off')">${ic("speaker")} Spoken alerts: ${SPEAK ? "On" : "Off"}</button>` : ""}
    <button class="btn ghost full" onclick="closeSheet();shareApp()">Share the app link</button>
    <button class="btn ghost full" style="margin-top:8px" onclick="closeSheet();location.reload()">Refresh</button>
@@ -270,7 +271,7 @@ function menu() {
 }
 function shareApp() { const url = location.origin + "/"; const t = "WIYAK Fleet app — open this link and sign in with your phone number and PIN:\n" + url;
   if (navigator.share) navigator.share({ title: "WIYAK Fleet", text: t }).catch(() => {}); else navigator.clipboard && navigator.clipboard.writeText(t).then(() => toast("Link copied")); }
-async function signOut() { clearInterval(NTT); NOTICES = []; paintNoticeBar(); try { await api("/api/logout", { body: {} }); } catch (e) {} LOGROLE = ""; VIEW = ""; sessionStorage.removeItem("wy_view"); viewBanner(); TOKEN = ""; localStorage.removeItem("wy_tok"); ME = null; closeSheet(); start(); }
+async function signOut() { clearInterval(NTT); NOTICES = []; paintNoticeBar(); await pushForget(); try { await api("/api/logout", { body: {} }); } catch (e) {} LOGROLE = ""; VIEW = ""; sessionStorage.removeItem("wy_view"); viewBanner(); TOKEN = ""; localStorage.removeItem("wy_tok"); ME = null; closeSheet(); start(); }
 
 /* ================= sign in ================= */
 async function start() {
@@ -300,6 +301,7 @@ async function start() {
   if (ME.user.role !== "admin") VIEW = "";
   document.getElementById("who").textContent = ME.user.name + " · " + ROLE[role()]; viewBanner();
   if (!location.hash || !allowed(page())) location.hash = "#" + TABS[role()][0][0]; else render();
+  if (ME.user.role !== "admin" && pushIsOn()) pushOn(true);
   POLL = setInterval(poll, 15000); clearInterval(NTT); NTT = setInterval(checkNotices, 60000); setTimeout(checkNotices, 1200);
 }
 const RSEL = [["driver", "car", "Driver", "Car checks, reports, km", ""], ["pumc", "park", "PUMC", "Foreman: reports & cars", ""],
@@ -318,7 +320,7 @@ const TABS = {
   driver: [["home", "home", "Home"], ["check", "car", "Car status"], ["report", "alert", "Report"], ["return", "gauge", "Return km"], ["corner", "chat", "Corner"]],
   pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["check", "search", "Check"]],
   garage: [["garage", "wrench", "Garage"], ["check", "search", "Check"]],
-  admin: [["dash", "chart", "Overview"], ["board", "board", "Board"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Notices"], ["room", "chat", "Room"], ["more", "gear", "More"]]
+  admin: [["dash", "chart", "Overview"], ["board", "board", "Board"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Updates"], ["room", "chat", "Room"], ["more", "gear", "More"]]
 };
 const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: [], garage: [], admin: ["car", "km", "insp", "check", "garage", "settings", "contact", "corner"] };
 const page = () => (location.hash.slice(1) || "").split("/")[0];
@@ -741,23 +743,22 @@ async function checkNotices() {
 function paintNoticeBar() {
   const bar = document.getElementById("ntbar"); if (!bar) return;
   if (!ME || ME.user.role === "admin" || !NT_PAGES.includes(page())) { bar.innerHTML = ""; return; }
-  bar.innerHTML = NOTICES.map(n => `<div class="nt ${n.important ? "imp" : ""}" onclick="showNotice(${n.id})"><i>${ic("megaphone")}</i><div class="grow"><div class="t">${n.ack_at ? "" : "● "}${esc(n.title)}</div><div class="b">${esc(n.body || (n.audio ? "Voice message" : ""))}</div></div>${n.important ? `<span class="ntag imp">Important</span>` : ""}</div>`).join("");
+  bar.innerHTML = pushPrompt() + NOTICES.map(n => `<div class="nt ${n.important ? "imp" : ""}" onclick="showNotice(${n.id})"><i>${ic("megaphone")}</i><div class="grow"><div class="t">${n.ack_at ? "" : "● "}${esc(n.title)}</div><div class="b">${esc(n.body || (n.audio ? "Voice message" : ""))}</div></div>${n.important ? `<span class="ntag imp">Important</span>` : ""}</div>`).join("");
 }
 function showNotice(id, auto) {
   const n = NOTICES.find(x => x.id === id); if (!n) return;
   localStorage.setItem("wy_nt_" + n.id, Date.now());
-  sheet(`<div class="ntpop"><span class="ntag ${n.important ? "imp" : ""}">${n.important ? "Important message" : "Message from management"}</span>
+  sheet(`<div class="ntpop"><span class="ntag ${n.important ? "imp" : ""}">${n.important ? "Important update" : "Update from management"}</span>
     <h2>${esc(n.title)}</h2>${n.body ? `<div class="body">${esc(n.body)}</div>` : ""}${n.audio ? `<div class="vnote"><b class="small">Voice message</b>${audioTag(`nt/${n.id}/a`)}</div>` : ""}
     <p class="small muted">From ${esc(n.by_name)} · ${ago(n.created)}</p>
     <div class="row" style="margin-bottom:10px">${n.body || n.title ? `<button class="btn ghost sm" onclick="say(${esc(JSON.stringify(n.title + ". " + (n.body || "")))})">${ic("speaker")} Read aloud</button>` : ""}</div>
     ${n.ack_at ? `<button class="btn ghost full" onclick="closeSheet()">Close</button>` : `<button class="btn full" onclick="ackNotice(${n.id})">${ic("check")} Got it</button>${n.important ? `<button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Remind me later</button>` : ""}`}</div>`);
-  if (auto) { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); say(`Hi ${ME.user.name.split(" ")[0]}, you have ${n.important ? "an important" : "a new"} message from WIYAK management.`); }
+  if (auto) { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); say(`Hi ${ME.user.name.split(" ")[0]}, you have ${n.important ? "an important" : "a new"} update from WIYAK management.`); }
 }
 async function ackNotice(id) { try { await api("/api/notices/ack", { body: { id } }); const n = NOTICES.find(x => x.id === id); if (n) n.ack_at = Date.now(); closeSheet(); paintNoticeBar(); toast("Thank you ✓"); setTimeout(checkNotices, 800); } catch (e) { toast(e.message); } }
 
 async function vNotices() {
-  V.innerHTML = `<h2>Announcements</h2><p class="small muted" style="margin:-8px 2px 12px">Send one message to everyone. It pops up on their phones and stays pinned until it expires.</p>
-   <a class="tile wide" href="#corner" style="margin-bottom:12px"><i>${ic("chat")}</i><b>Driver's Corner</b><span>Post today's motivation for drivers (translated automatically)</span></a>
+  V.innerHTML = `<h2>IMPORTANT UPDATES</h2><p class="small muted" style="margin:-8px 2px 12px">Send one update to everyone. It arrives as a phone notification (for those who turned notifications on), pops up in the app, and stays pinned until it expires.</p>
    <div class="card"><form id="ntf" onsubmit="event.preventDefault();sendNotice(this)">
     <label class="f">Title<input name="title" maxlength="80" placeholder="e.g. New fuel card procedure"></label>
     <label class="f">Message<textarea name="body" rows="5" maxlength="1500" placeholder="Write the full message here"></textarea></label>
@@ -768,8 +769,9 @@ async function vNotices() {
     <div class="chips imp" style="margin-bottom:6px"><button type="button" class="chip on" data-v="0" onclick="pickChip(this);document.getElementById('remrow').hidden=true">Normal: pops up once</button><button type="button" class="chip" data-v="1" onclick="pickChip(this);document.getElementById('remrow').hidden=false">Important: keeps popping up until read</button></div>
     <label class="f" id="remrow" hidden style="margin-top:10px">Remind every<select name="remind"><option value="60">1 hour</option><option value="120" selected>2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
     <label class="f" style="margin-top:10px">Keep showing for<select name="days"><option value="1">1 day</option><option value="3" selected>3 days</option><option value="7">1 week</option><option value="30">1 month</option></select></label>
-    <p class="err"></p><button class="btn full">${ic("send")} Send announcement</button></form></div>
-   <h3>Sent</h3><div id="sentlist"><div class="loading">Loading…</div></div>`;
+    <p class="err"></p><button class="btn full">${ic("send")} Send update</button></form></div>
+   <h3>Sent</h3><div id="sentlist"><div class="loading">Loading…</div></div>
+   <a class="tile wide" href="#corner" style="margin-top:20px"><i>${ic("chat")}</i><b>Driver's Corner</b><span>Post today's motivation for drivers (translated automatically)</span></a>`;
   loadSent();
 }
 function pickChip(b) { b.parentNode.querySelectorAll(".chip").forEach(x => x.classList.remove("on")); b.classList.add("on"); }
@@ -781,8 +783,8 @@ async function loadSent() {
       ${n.body ? `<div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(n.body.length > 160 ? n.body.slice(0, 160) + "…" : n.body)}</div>` : ""}${n.audio ? audioTag(`nt/${n.id}/a`) : ""}
       <div class="small muted" style="margin-top:8px">To ${AUD[n.audience]} · ${ago(n.created)} · ${n.live ? `showing until ${new Date(n.expires).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "ended"}</div>
       <div class="small" style="margin-top:6px"><b>Read by ${n.read} of ${n.recipients}</b></div><div class="bar"><div style="width:${n.recipients ? Math.round(n.read / n.recipients * 100) : 0}%"></div></div>
-      <div class="row" style="margin-top:10px"><button class="btn ghost sm" onclick="whoRead(${n.id})">Who has read it</button>${n.live ? `<button class="btn ghost sm" onclick="endNotice(${n.id})">End now</button>` : ""}</div></div>`).join("")
-      : `<div class="card"><p class="small muted" style="margin:0">No announcements yet.</p></div>`;
+      <div class="row" style="margin-top:10px"><button class="btn ghost sm" onclick="whoRead(${n.id})">Who has read it</button>${n.live && n.read < n.recipients ? `<button class="btn ghost sm" onclick="remindPush(${n.id},this)">🔔 Remind unread</button>` : ""}${n.live ? `<button class="btn ghost sm" onclick="endNotice(${n.id})">End now</button>` : ""}</div></div>`).join("")
+      : `<div class="card"><p class="small muted" style="margin:0">No updates yet.</p></div>`;
   } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 async function sendNotice(f) {
@@ -792,18 +794,73 @@ async function sendNotice(f) {
   if (!el("title").value.trim() && !el("body").value.trim() && !voice) { er.textContent = "Write a message or record a voice note."; b.disabled = false; return; }
   try { const j = await api("/api/notices", { body: { title: el("title").value, body: el("body").value, audience: aud, important: imp, remind: el("remind").value, days: el("days").value, voice: !!voice } });
     if (voice) { try { await upload(`/api/media?kind=nt&id=${j.id}&n=0`, voice); } catch (e) { toast("Sent, but the voice message didn't upload."); } }
-    toast(`Sent to ${AUD[aud]} ✓`); vNotices();
+    b.textContent = "Notifying phones…"; const sent = await pushFan(j.id, false, b);
+    toast(`Sent to ${AUD[aud]} ✓${sent ? ` · ${sent} phone${sent === 1 ? "" : "s"} notified` : ""}`); vNotices();
   } catch (e) { er.textContent = e.message; b.disabled = false; }
 }
 async function whoRead(id) {
   try { const j = await api("/api/notices/who?id=" + id), no = j.people.filter(x => !x.ack_at), yes = j.people.filter(x => x.ack_at);
     sheet(`<b>${esc(j.notice.title)}</b><p class="small muted">Read by ${yes.length} of ${j.people.length}</p>
-      <h3>Not read yet (${no.length})</h3>${no.map(x => `<div class="contact"><div class="grow"><b>${esc(x.name)}</b><div class="small muted">${ROLE[x.role]} · ${esc(x.phone)}</div></div>${callBtns(x.phone, "Hello " + x.name.split(" ")[0] + ", please open the WIYAK Fleet app and read the latest message from management.")}</div>`).join("") || `<p class="small muted">Everyone has read it.</p>`}
+      <h3>Not read yet (${no.length})</h3>${no.map(x => `<div class="contact"><div class="grow"><b>${esc(x.name)}</b><div class="small muted">${ROLE[x.role]} · ${esc(x.phone)}${x.push ? "" : ` · <span style="color:var(--orange)">notifications off</span>`}</div></div>${callBtns(x.phone, "Hello " + x.name.split(" ")[0] + ", please open the WIYAK Fleet app and read the latest update from management.")}</div>`).join("") || `<p class="small muted">Everyone has read it.</p>`}
       <h3>Read (${yes.length})</h3>${yes.map(x => `<div class="contact"><div class="grow"><b>${esc(x.name)}</b><div class="small muted">${ROLE[x.role]} · ${ago(x.ack_at)}</div></div></div>`).join("") || `<p class="small muted">Nobody yet.</p>`}
       <button class="btn ghost full" style="margin-top:12px" onclick="closeSheet()">Close</button>`);
   } catch (e) { toast(e.message); }
 }
-async function endNotice(id) { if (!confirm("Stop showing this announcement?")) return; try { await api("/api/notices/end", { body: { id } }); loadSent(); } catch (e) { toast(e.message); } }
+/* phone notifications go out 40 at a time; the sender's app keeps going until everyone is reached */
+async function pushFan(id, remind, b) {
+  let after = 0, sent = 0;
+  try { do { const j = await api("/api/push/send", { body: { id, remind, after } }); sent += j.sent; after = j.next; if (b) b.textContent = `Notifying phones… ${sent}`; } while (after); }
+  catch (e) { toast("Saved, but some phone notifications didn't go out: " + e.message); }
+  return sent;
+}
+async function remindPush(id, b) {
+  if (!confirm("Send a phone notification to everyone who hasn't read this yet?")) return;
+  b.disabled = true; const sent = await pushFan(id, true, b);
+  toast(sent ? `Reminder sent to ${sent} phone${sent === 1 ? "" : "s"} ✓` : "Nobody to remind with notifications on. Use “Who has read it” to call them."); b.disabled = false; b.textContent = "🔔 Remind unread";
+}
+async function endNotice(id) { if (!confirm("Stop showing this update?")) return; try { await api("/api/notices/end", { body: { id } }); loadSent(); } catch (e) { toast(e.message); } }
+
+/* ================= phone notifications (push) ================= */
+const PUSH_OK = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const IOS_BROWSER = () => /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches;
+const b64uBytes = s => { s = s.replace(/-/g, "+").replace(/_/g, "/"); s += "===".slice((s.length + 3) % 4); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+const bytesB64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function pushPrompt() {
+  if (!ME || ME.user.role === "admin" || Date.now() - (+localStorage.getItem("wy_push_later") || 0) < 3 * 864e5) return "";
+  const box = (msg, btn) => `<div class="nt" style="border-left-color:var(--blue);cursor:default"><i>${ic("megaphone")}</i><div class="grow"><div class="t">Get updates on your phone</div><div class="small muted" style="white-space:normal">${msg}</div><div class="row" style="margin-top:8px">${btn}<button class="lnk" style="color:var(--muted)" onclick="pushLater()">Not now</button></div></div></div>`;
+  if (!PUSH_OK()) return IOS_BROWSER() ? box("On iPhone: tap Share, then “Add to Home Screen”. Open WIYAK Fleet from your Home Screen and turn on notifications there.", "") : "";
+  if (Notification.permission !== "default") return "";
+  return box("Turn on notifications so management updates reach you even when the app is closed.", `<button class="btn sm" onclick="pushOn()">Turn on</button>`);
+}
+function pushLater() { localStorage.setItem("wy_push_later", Date.now()); paintNoticeBar(); }
+const swReg = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error("try again in a moment")), 10000))]);
+async function pushOn(silent) {
+  try {
+    if (!PUSH_OK()) { if (!silent) toast(IOS_BROWSER() ? "On iPhone, first add the app to your Home Screen (Share › Add to Home Screen), then open it from there." : "This phone's browser can't receive notifications. Please use Chrome."); return false; }
+    if (Notification.permission !== "granted") {
+      if (silent) return false;
+      if (await Notification.requestPermission() !== "granted") { toast("Notifications are blocked. Allow them in your browser's settings for this site."); paintNoticeBar(); return false; }
+    }
+    const reg = await swReg(), key = (await api("/api/push/key")).key;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options && sub.options.applicationServerKey && bytesB64u(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(key) });
+    await api("/api/push/sub", { body: sub.toJSON() });
+    localStorage.setItem("wy_push", "on"); if (!silent) toast("Notifications on ✓"); paintNoticeBar(); return true;
+  } catch (e) { if (!silent) toast("Couldn't turn on notifications: " + e.message); return false; }
+}
+async function pushOff() {
+  localStorage.setItem("wy_push", "off");
+  try { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription();
+    if (sub) { await api("/api/push/unsub", { body: { endpoint: sub.endpoint } }).catch(() => {}); await sub.unsubscribe(); } } catch (e) {}
+  toast("Notifications off");
+}
+const pushIsOn = () => PUSH_OK() && Notification.permission === "granted" && localStorage.getItem("wy_push") !== "off";
+async function pushForget() {   // on sign-out: this phone stops getting this person's updates
+  try { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription();
+    if (sub) await api("/api/push/unsub", { body: { endpoint: sub.endpoint } }); } catch (e) {}
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "notice") checkNotices(); });
 
 /* ================= contact ================= */
 async function vContact() {
