@@ -465,7 +465,7 @@ async function api(req, env, url, ctx) {
       all(env, "SELECT status, COUNT(*) n FROM cars GROUP BY status"),
       one(env, "SELECT COUNT(*) n FROM reports WHERE day=?", d), one(env, "SELECT COUNT(*) n FROM inspections WHERE day=?", d),
       one(env, "SELECT COUNT(*) n, SUM(km - COALESCE(prev_km, km)) dist FROM returns WHERE day=?", d),
-      all(env, "SELECT * FROM events ORDER BY id DESC LIMIT 25")]);
+      all(env, "SELECT * FROM events ORDER BY id DESC LIMIT 150")]);
     const c = Object.fromEntries(counts.map(x => [x.status, x.n])), rm = await riskMap(env), ids = Object.keys(rm).filter(id => rm[id].level);
     const cars = ids.length ? await all(env, `SELECT id,plate,model,status FROM cars WHERE id IN (${ids.map(() => "?").join(",")}) AND status<>'retired'`, ...ids.map(Number)) : [];
     const risk = cars.map(x => ({ ...x, ...rm[x.id] })).sort((a, b) => (b.level === "high") - (a.level === "high") || b.r30 + b.g90 - a.r30 - a.g90);
@@ -593,6 +593,16 @@ async function api(req, env, url, ctx) {
     const n = await one(env, "SELECT * FROM notices WHERE id=?", +q.get("id") || 0); if (!n) throw new E("Not found", 404);
     const people = await all(env, `SELECT us.id, us.name, us.phone, us.role, r.ack_at, EXISTS(SELECT 1 FROM push_subs ps WHERE ps.uid=us.id) push FROM users us LEFT JOIN notice_reads r ON r.uid=us.id AND r.notice_id=? WHERE us.active=1 AND us.role<>'admin' ${n.audience === "all" ? "" : "AND us.role=?"} ORDER BY r.ack_at IS NULL DESC, us.name`, n.id, ...(n.audience === "all" ? [] : [n.audience]));
     return json({ notice: n, people });
+  }
+  if (p === "/api/notices/delete" && POST) {   // the sender or the App admin; recorded in the Deletion record
+    need(u, ["admin"]);
+    const b = await body(req), n = await one(env, "SELECT * FROM notices WHERE id=?", +b.id || 0); if (!n) throw new E("This update was already deleted.", 404);
+    if (n.uid !== u.id && !u.owner) throw new E(`Only ${n.by_name} (who sent it) or the App admin can delete this update.`, 403);
+    if (n.audio) await env.MEDIA.delete(`nt/${n.id}/a`);
+    await run(env, "DELETE FROM notice_reads WHERE notice_id=?", n.id); await run(env, "DELETE FROM notices WHERE id=?", n.id);
+    await run(env, "INSERT INTO audit(by_uid,by_name,action,target,phone,role,detail,created) VALUES(?,?,?,?,?,?,?,?)", u.id, u.name, "Deleted an update", n.title, "", "",
+      `Sent by ${n.by_name} to ${n.audience === "all" ? "everyone" : ROLE_LABEL[n.audience] + "s"} on ${kwDay(n.created)}${n.body ? ": “" + n.body.slice(0, 120) + (n.body.length > 120 ? "…" : "") + "”" : ""}`, now());
+    return json({ ok: true });
   }
   if (p === "/api/notices/end" && POST) { need(u, ["admin"]); const b = await body(req); await run(env, "UPDATE notices SET active=0 WHERE id=?", +b.id || 0); return json({ ok: true }); }
 
