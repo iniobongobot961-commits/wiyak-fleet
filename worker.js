@@ -15,6 +15,7 @@ const MOTIV_MAX = 1200;                     // Driver's Corner: longest daily mo
 // Driver's Corner translations (Cloudflare Workers AI, model m2m100). Add more by code, e.g. ur (Urdu), bn (Bengali), ne (Nepali)
 const LANGS = { en: "English", ar: "العربية", hi: "हिन्दी", ml: "മലയാളം", ta: "தமிழ்", si: "සිංහල" };
 const dayStart = () => Date.parse(kwDay() + "T00:00:00+03:00");
+const CHECK_LABELS = [["dash", "Dashboard warning lights"], ["ac", "AC"], ["lights", "Lights & indicators"], ["audio", "Bluetooth & radio"], ["tyres", "Tyres"], ["body", "Body damage"], ["clean", "Cleanliness"]];
 const CATS = {                       // report categories; block:false = the car stays "fit" (e.g. low fuel)
   ac: { label: "AC (smell / not cooling)", block: true }, brakes: { label: "Brakes", block: true },
   suspension: { label: "Suspension / steering", block: true }, tyre: { label: "Tyre / puncture", block: true },
@@ -49,6 +50,15 @@ const cleanPhone = p => {   // Kuwait-friendly: "5xxx xxxx", "965 5xxx xxxx", "0
   const n = d.replace(/\D/g, ""); if (d.startsWith("+")) return "+" + n;
   if (n.length === 8) return "+965" + n; if (n.length === 11 && n.startsWith("965")) return "+" + n; return n;
 };
+const cleanId = s => String(s || "").toUpperCase().replace(/\s+/g, "").slice(0, 20);
+const idOK = s => /^[A-Z0-9][A-Z0-9\-\/]{1,19}$/.test(s);
+async function checkId(env, sid, role, selfId) {   // Staff ID: required for drivers, PUMC and garage; optional for management; never shared
+  if (!sid) { if (role !== "admin") throw new E("Please enter your WIYAK Staff ID."); return null; }
+  if (!idOK(sid)) throw new E("That Staff ID doesn't look right. Use only numbers and letters, e.g. 11340.");
+  const x = await one(env, "SELECT id FROM users WHERE staff_id=? AND id<>?", sid, selfId || 0);
+  if (x) throw new E("That Staff ID is already used by someone else. Please check it, or speak to management.");
+  return sid;
+}
 const phoneVariants = p => { const c = cleanPhone(p), n = c.replace(/\D/g, ""); return [...new Set([c, n, n.length === 11 && n.startsWith("965") ? n.slice(3) : n])]; };
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 const rand = n => hex(crypto.getRandomValues(new Uint8Array(n)));
@@ -79,7 +89,7 @@ function setup(env) {
     `CREATE TABLE IF NOT EXISTS dreq(id INTEGER PRIMARY KEY AUTOINCREMENT, khash TEXT UNIQUE, dhash TEXT, uid INTEGER, typed TEXT, kind TEXT, status TEXT DEFAULT 'pending', decided_by TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT UNIQUE, uid INTEGER, p256dh TEXT, auth TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS motiv(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, by_name TEXT, text TEXT, src TEXT, tr TEXT, deleted INTEGER DEFAULT 0, created INTEGER)`
-  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN pending INTEGER DEFAULT 0"]
+  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN pending INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN staff_id TEXT", "ALTER TABLE reports ADD COLUMN staff_id TEXT", "ALTER TABLE inspections ADD COLUMN staff_id TEXT", "ALTER TABLE returns ADD COLUMN staff_id TEXT"]
       .map(q => env.DB.prepare(q).run().catch(() => {}))))
     // the person who set the app up is the App admin (builder)
     .then(() => env.DB.prepare("UPDATE users SET owner=1 WHERE id=(SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE owner=1)").run().catch(() => {}))
@@ -98,7 +108,7 @@ async function who(req, env, q) {
   return u ? { ...u, token: tok } : null;
 }
 const need = (u, roles) => { if (!u) throw new E("Please sign in.", 401); if (roles && !roles.includes(u.role)) throw new E("Your account can't do that.", 403); return u; };
-const pubUser = u => ({ id: u.id, name: u.name, phone: u.phone, role: u.role, active: !!u.active, owner: !!u.owner, pending: !!u.pending, created: u.created });
+const pubUser = u => ({ id: u.id, name: u.name, phone: u.phone, role: u.role, active: !!u.active, owner: !!u.owner, pending: !!u.pending, created: u.created, staff_id: u.staff_id || "" });
 async function carByPlate(env, plate) { const k = plateKey(plate); if (!k) throw new E("Please enter the plate number."); const c = await one(env, "SELECT * FROM cars WHERE pkey=?", k); if (!c) throw new E(`Car ${String(plate).toUpperCase()} isn't in the fleet list. Check the plate or ask management to add it.`, 404); return c; }
 async function logEvent(env, car, u, action, status, note) {
   return (await run(env, "INSERT INTO events(car_id,plate,uid,name,role,action,status,note,created) VALUES(?,?,?,?,?,?,?,?,?)", car.id, car.plate, u ? u.id : null, u ? u.name : "System", u ? u.role : "", action, status, note || "", now())).meta.last_row_id;
@@ -131,21 +141,29 @@ const csvOut = (head, rows, name) => new Response("\uFEFF" + [head.join(","), ..
 const kwTime = t => new Date(t + 3 * 3600e3).toISOString().slice(11, 16);
 
 /* live spreadsheet links (secret key in the address, no sign-in): used by Google Sheets =IMPORTDATA() or Excel "From Web" */
-async function feed(env, url) {
+async function feed(env, url, req) {
   await setup(env);
   const [, , key, file] = url.pathname.split("/");
   const k = await getSetting(env, "feed_key", null);
   if (!k || key !== k) return new Response("Not found", { status: 404 });
+  if (file === "m") {   // photo/video links in the spreadsheet (same secret link, car checks and odometer photos only)
+    const mk = url.pathname.split("/").slice(4).join("/");
+    if (!/^(insp\/\d+\/(p[0-5]|v)|ret\/\d+\/p0)$/.test(mk)) return new Response("Not found", { status: 404 });
+    return serveMedia(req, env, mk);
+  }
+  const base = `${url.origin}/feed/${k}/m/`;
   if (file === "km.csv") {
     const days = Math.max(1, Math.min(62, +url.searchParams.get("days") || 1)), from = kwDay(now() - (days - 1) * 864e5);
     const rows = await all(env, "SELECT * FROM returns WHERE day>=? ORDER BY day, created", from);
-    return csvOut(["Date", "Time", "Plate", "Driver", "Shift", "Km", "Previous km", "Distance", "Note"], rows.map(r => [r.day, kwTime(r.created), r.plate, r.name, r.shift, r.km, r.prev_km, r.prev_km ? r.km - r.prev_km : "", r.note]));
+    return csvOut(["Date", "Time", "Plate", "Driver", "Staff ID", "Shift", "Km", "Previous km", "Distance", "Note", "Odometer photo"], rows.map(r => [r.day, kwTime(r.created), r.plate, r.name, r.staff_id, r.shift, r.km, r.prev_km, r.prev_km ? r.km - r.prev_km : "", r.note, r.photo ? base + `ret/${r.id}/p0` : ""]));
   }
   if (file === "checks.csv") {
     const days = Math.max(1, Math.min(62, +url.searchParams.get("days") || 1)), from = kwDay(now() - (days - 1) * 864e5);
     const rows = await all(env, "SELECT * FROM inspections WHERE day>=? ORDER BY day, created", from);
-    return csvOut(["Date", "Time", "Plate", "Driver", "Shift", "Start km", "Issues ticked", "Photos", "Video"], rows.map(r => { const ch = JSON.parse(r.checks || "{}");
-      return [r.day, kwTime(r.created), r.plate, r.name, r.shift, r.km, Object.keys(ch).filter(x => ch[x] === "issue").join(" "), r.photos, r.video ? "yes" : ""]; }));
+    return csvOut(["Date", "Time", "Plate", "Driver", "Staff ID", "Shift", "Morning km", "Car check", "Issues", "Note", "Video", "Photo 1", "Photo 2", "Photo 3", "Photo 4", "Photo 5", "Photo 6"], rows.map(r => {
+      const ch = JSON.parse(r.checks || "{}"), bad = CHECK_LABELS.filter(([x]) => ch[x] === "issue").map(([, l]) => l), media = !r.purged;
+      return [r.day, kwTime(r.created), r.plate, r.name, r.staff_id, r.shift, r.km, bad.length ? "⚠️ Completed – issues" : "✅ Completed – all OK", bad.join(", "), r.note,
+        r.video ? (media ? base + `insp/${r.id}/v` : "removed after 30 days") : "", ...[0, 1, 2, 3, 4, 5].map(n => n < r.photos ? (media ? base + `insp/${r.id}/p${n}` : "removed") : "")]; }));
   }
   if (file === "fleet.csv") {
     const [cars, risk] = await Promise.all([all(env, "SELECT * FROM cars WHERE status<>'retired' ORDER BY plate"), riskMap(env)]);
@@ -188,11 +206,12 @@ async function api(req, env, url, ctx) {
   }
   if (p === "/api/login" && POST) {
     const b = await body(req); if (!devOK(b.dev)) throw new E("Please refresh the page and try again.");
-    const pv = phoneVariants(b.phone), x = await one(env, `SELECT * FROM users WHERE phone IN (${pv.map(() => "?").join(",")}) ORDER BY active DESC LIMIT 1`, ...pv);
+    const sid = cleanId(b.phone), pv = phoneVariants(b.phone);
+    const x = (idOK(sid) && await one(env, "SELECT * FROM users WHERE staff_id=? ORDER BY active DESC LIMIT 1", sid)) || await one(env, `SELECT * FROM users WHERE phone IN (${pv.map(() => "?").join(",")}) ORDER BY active DESC LIMIT 1`, ...pv);
     const typed = String(b.name || "").trim().replace(/\s+/g, " ").slice(0, 60);
     if (typed.length < 2) throw new E("Please enter your name.");
     if (x && x.pending) return json({ waiting: true, signup: true, name: x.name, key: await askApproval(env, ctx, url.origin, x, typed, b.dev, true, true) });
-    if (!x || !x.active) throw new E("That phone number isn't registered. Tap “New here? Create an account” to sign up.", 401);
+    if (!x || !x.active) throw new E("That phone number or Staff ID isn't registered. Tap “New here? Create an account” to sign up.", 401);
     if (b.role && ROLES.includes(b.role) && b.role !== x.role) throw new E(`This number is registered as ${ROLE_LABEL[x.role]}. Go back and choose "${ROLE_LABEL[x.role]}".`, 403);
     if (await trusted(env, x.id, b.dev)) return json({ token: await newSession(env, x.id), user: pubUser(x) });
     if (b.rescue != null && x.owner) {   // App admin's emergency way in (Cloudflare variable RESCUE_CODE)
@@ -213,10 +232,11 @@ async function api(req, env, url, ctx) {
     if (name.length < 2) throw new E("Please enter your full name.");
     if (phone.replace(/\D/g, "").length < 8) throw new E("Please enter your phone number.");
     if (!role) throw new E("Please choose who you are: Driver, PUMC, Garage or Management.");
+    const sid = await checkId(env, cleanId(b.staff_id), role);
     const pv = phoneVariants(b.phone), x = await one(env, `SELECT * FROM users WHERE phone IN (${pv.map(() => "?").join(",")}) LIMIT 1`, ...pv);
     if (x) throw new E(x.pending ? "Your request is already waiting for approval. Go back and sign in to wait for it." : x.active ? "This number already has an account. Go back and sign in." : "The account for this number was switched off. Please contact management.");
     if ((await one(env, "SELECT COUNT(*) n FROM users WHERE pending=1 AND created>?", now() - 3600e3)).n >= 30) throw new E("Too many sign-ups right now. Please try again in an hour.", 429);
-    const r = await run(env, "INSERT INTO users(phone,name,role,active,pending,created) VALUES(?,?,?,0,1,?)", phone, name, role, now());
+    const r = await run(env, "INSERT INTO users(phone,name,role,staff_id,active,pending,created) VALUES(?,?,?,?,0,1,?)", phone, name, role, sid, now());
     const nu = await one(env, "SELECT * FROM users WHERE id=?", r.meta.last_row_id);
     return json({ waiting: true, signup: true, name, key: await askApproval(env, ctx, url.origin, nu, name, b.dev, true) });
   }
@@ -234,6 +254,10 @@ async function api(req, env, url, ctx) {
     return json({ waiting: true });
   }
   const u = await who(req, env, q);
+  if (p === "/api/me/staffid" && POST) {
+    need(u); const b = await body(req), sid = await checkId(env, cleanId(b.staff_id), u.role, u.id);
+    await run(env, "UPDATE users SET staff_id=? WHERE id=?", sid, u.id); return json({ ok: true, staff_id: sid || "" });
+  }
   if (p === "/api/device/trust" && POST) { need(u); const b = await body(req); await trust(env, u.id, b.dev); return json({ ok: true }); }
   if (p === "/api/logout" && POST) { if (u) await run(env, "DELETE FROM sessions WHERE token=?", u.token); return json({ ok: true }); }
   if (p === "/api/me") {
@@ -360,8 +384,8 @@ async function api(req, env, url, ctx) {
     if (c.status === "retired") throw new E("This car has been removed from the fleet.");
     const text = String(b.text || "").trim().slice(0, 600);
     if (cat === "other" && text.length < 3 && !b.voice) throw new E("Please describe the problem, or record a voice note.");
-    const r = await run(env, "INSERT INTO reports(car_id,plate,uid,name,cat,drivable,text,lat,lng,created,day) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-      c.id, c.plate, u.id, u.name, cat, b.drivable ? 1 : 0, text, +b.lat || null, +b.lng || null, now(), kwDay());
+    const r = await run(env, "INSERT INTO reports(car_id,plate,uid,name,staff_id,cat,drivable,text,lat,lng,created,day) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+      c.id, c.plate, u.id, u.name, u.staff_id || null, cat, b.drivable ? 1 : 0, text, +b.lat || null, +b.lng || null, now(), kwDay());
     const blocks = CATS[cat].block;
     if (blocks && c.status === "fit") await setStatus(env, c, "reported", u, `Reported: ${CATS[cat].label}`, text);
     else await logEvent(env, c, u, `Reported: ${CATS[cat].label}`, c.status, text);
@@ -376,8 +400,8 @@ async function api(req, env, url, ctx) {
     if (c.last_km && km < c.last_km && !b.confirmLower) return json({ needConfirm: true, lastKm: c.last_km }, 409);
     const shifts = await getSetting(env, "shifts", DEFAULT_SHIFTS);
     const checks = typeof b.checks === "object" && b.checks ? b.checks : {};
-    const r = await run(env, "INSERT INTO inspections(car_id,plate,uid,name,shift,checks,note,km,created,day) VALUES(?,?,?,?,?,?,?,?,?,?)",
-      c.id, c.plate, u.id, u.name, shifts.includes(b.shift) ? b.shift : String(b.shift || "").slice(0, 20), JSON.stringify(checks), String(b.note || "").slice(0, 600), km, now(), kwDay());
+    const r = await run(env, "INSERT INTO inspections(car_id,plate,uid,name,staff_id,shift,checks,note,km,created,day) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      c.id, c.plate, u.id, u.name, u.staff_id || null, shifts.includes(b.shift) ? b.shift : String(b.shift || "").slice(0, 20), JSON.stringify(checks), String(b.note || "").slice(0, 600), km, now(), kwDay());
     await run(env, "UPDATE cars SET last_km=? WHERE id=?", km, c.id);
     return json({ id: r.meta.last_row_id, safe: true, statusLabel: STATUS[c.status] });
   }
@@ -386,8 +410,8 @@ async function api(req, env, url, ctx) {
     const b = await body(req), c = await carByPlate(env, b.plate), km = Math.round(+String(b.km || "").replace(/[^\d.]/g, ""));
     if (!km || km < 1 || km > 2_000_000) throw new E("Please enter the kilometres on the dashboard.");
     if (c.last_km && km < c.last_km && !b.confirmLower) return json({ needConfirm: true, lastKm: c.last_km }, 409);
-    const r = await run(env, "INSERT INTO returns(car_id,plate,uid,name,shift,km,prev_km,note,created,day) VALUES(?,?,?,?,?,?,?,?,?,?)",
-      c.id, c.plate, u.id, u.name, String(b.shift || "").slice(0, 20), km, c.last_km || null, String(b.note || "").slice(0, 300), now(), kwDay());
+    const r = await run(env, "INSERT INTO returns(car_id,plate,uid,name,staff_id,shift,km,prev_km,note,created,day) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      c.id, c.plate, u.id, u.name, u.staff_id || null, String(b.shift || "").slice(0, 20), km, c.last_km || null, String(b.note || "").slice(0, 300), now(), kwDay());
     await run(env, "UPDATE cars SET last_km=? WHERE id=?", km, c.id);
     return json({ id: r.meta.last_row_id, prevKm: c.last_km || null });
   }
@@ -453,8 +477,8 @@ async function api(req, env, url, ctx) {
     const from = q.get("from") || kwDay(), to = q.get("to") || from;
     const rows = await all(env, "SELECT * FROM returns WHERE day>=? AND day<=? ORDER BY day, created", from, to);
     const esc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const csv = ["Date,Time,Plate,Driver,Shift,Km,Previous km,Distance,Note",
-      ...rows.map(r => [r.day, new Date(r.created + 3 * 3600e3).toISOString().slice(11, 16), r.plate, r.name, r.shift, r.km, r.prev_km ?? "", r.prev_km ? r.km - r.prev_km : "", r.note].map(esc).join(","))].join("\n");
+    const csv = ["Date,Time,Plate,Driver,Staff ID,Shift,Km,Previous km,Distance,Note",
+      ...rows.map(r => [r.day, new Date(r.created + 3 * 3600e3).toISOString().slice(11, 16), r.plate, r.name, r.staff_id, r.shift, r.km, r.prev_km ?? "", r.prev_km ? r.km - r.prev_km : "", r.note].map(esc).join(","))].join("\n");
     return new Response("﻿" + csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="wiyak-km-${from}${to !== from ? "-to-" + to : ""}.csv"` } });
   }
 
@@ -507,13 +531,15 @@ async function api(req, env, url, ctx) {
       if (x.id === u.id && (role !== "admin" || b.active === false)) throw new E("You can't remove your own management access.");
       if (x.owner && !u.owner && (role !== "admin" || b.active === false || b.signout || (phone && phone !== x.phone))) throw new E("This is the App admin account. Only the App admin can change it.", 403);
       if (phone && phone !== x.phone && await one(env, "SELECT id FROM users WHERE phone=?", phone)) throw new E("Another person already has that phone number.");
-      await run(env, "UPDATE users SET name=?, phone=?, role=?, active=? WHERE id=?", name || x.name, phone || x.phone, role, b.active === false ? 0 : 1, x.id);
+      const sid = b.staff_id === undefined ? x.staff_id : await checkId(env, cleanId(b.staff_id), role, x.id);
+      await run(env, "UPDATE users SET name=?, phone=?, role=?, staff_id=?, active=? WHERE id=?", name || x.name, phone || x.phone, role, sid, b.active === false ? 0 : 1, x.id);
       if (b.active === false || b.signout) { await run(env, "DELETE FROM sessions WHERE uid=?", x.id); await run(env, "DELETE FROM devices WHERE uid=?", x.id); }
       return json({ ok: true });
     }
     if (!name || phone.length < 7) throw new E("Enter the person's name and phone number.");
     if (await one(env, "SELECT id FROM users WHERE phone=?", phone)) throw new E("That phone number is already registered.");
-    await run(env, "INSERT INTO users(phone,name,role,created) VALUES(?,?,?,?)", phone, name, role, now());
+    const sid = await checkId(env, cleanId(b.staff_id), role);
+    await run(env, "INSERT INTO users(phone,name,role,staff_id,created) VALUES(?,?,?,?,?)", phone, name, role, sid, now());
     return json({ ok: true });
   }
   if (p === "/api/settings" && POST) {
@@ -774,7 +800,7 @@ async function cleanup(env) {
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    if (url.pathname.startsWith("/feed/")) { try { return await feed(env, url); } catch (e) { return new Response("Error", { status: 500 }); } }
+    if (url.pathname.startsWith("/feed/")) { try { return await feed(env, url, req); } catch (e) { return new Response("Error", { status: 500 }); } }
     if (url.pathname.startsWith("/api/")) {
       try { return await api(req, env, url, ctx); }
       catch (e) { return json({ error: e instanceof E ? e.message : "Something went wrong. Please try again." }, e instanceof E ? e.status : 500); }
