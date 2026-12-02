@@ -118,6 +118,14 @@ table.km{width:100%;border-collapse:collapse;font-size:14px}table.km td,table.km
 .mini .d{width:8px;height:8px;border-radius:50%;background:#cfcabd}.mini .d.on{background:var(--green)}
 .steps{display:flex;gap:6px;font-size:12px;color:var(--muted);margin:-4px 2px 12px}.steps b{color:var(--blue)}
 .wc{font-size:11.5px;color:var(--muted);text-align:right;max-width:720px;margin:2px auto 0}
+.langs{display:flex;gap:6px;overflow-x:auto;padding:2px 1px 10px;scrollbar-width:none}.langs::-webkit-scrollbar{display:none}
+.langs button{flex:none;border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:7px 13px;font:inherit;font-size:14px;font-weight:600;color:var(--ink,#1b2a4a);cursor:pointer}
+.langs button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.motiv .mday{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--gold);margin-bottom:6px}
+.motiv .mtx{font-size:17px;line-height:1.55}
+.motiv.today{border:2px solid var(--gold)}.motiv.today .mtx{font-size:19px}
+.motiv .mfoot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+.lnk{border:0;background:none;color:var(--blue);font:inherit;font-size:13px;font-weight:600;padding:0;cursor:pointer}
 </style>
 </head>
 <body>
@@ -310,13 +318,13 @@ const TABS = {
   driver: [["home", "home", "Home"], ["check", "car", "Car status"], ["report", "alert", "Report"], ["return", "gauge", "Return km"], ["corner", "chat", "Corner"]],
   pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["check", "search", "Check"]],
   garage: [["garage", "wrench", "Garage"], ["check", "search", "Check"]],
-  admin: [["dash", "chart", "Overview"], ["board", "board", "Board"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Notices"], ["more", "gear", "More"]]
+  admin: [["dash", "chart", "Overview"], ["board", "board", "Board"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Notices"], ["room", "chat", "Room"], ["more", "gear", "More"]]
 };
-const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: [], garage: [], admin: ["car", "km", "insp", "check", "garage", "settings", "contact"] };
+const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: [], garage: [], admin: ["car", "km", "insp", "check", "garage", "settings", "contact", "corner"] };
 const page = () => (location.hash.slice(1) || "").split("/")[0];
 const arg = () => decodeURIComponent((location.hash.slice(1) || "").split("/").slice(1).join("/"));
 const allowed = p => TABS[role()].some(t => t[0] === p) || EXTRA[role()].includes(p);
-window.addEventListener("hashchange", () => { closeSheet(); clearInterval(CHATT); render(); if (page() !== "corner") window.scrollTo(0, 0); });
+window.addEventListener("hashchange", () => { closeSheet(); clearInterval(CHATT); render(); if (page() !== "room") window.scrollTo(0, 0); });
 let NEWREP = 0;
 function tabsHTML() {
   return TABS[role()].map(([k, i, l]) => `<a href="#${k}" class="${page() === k ? "on" : ""}"><i>${ic(i)}</i>${l}${k === "board" && NEWREP ? `<span class="nb">${NEWREP}</span>` : ""}</a>`).join("");
@@ -326,7 +334,7 @@ function render() {
   const p = page(); if (!allowed(p)) { location.hash = "#" + TABS[role()][0][0]; return; }
   document.getElementById("tabs").innerHTML = tabsHTML();
   const fn = { home: vHome, check: vCheck, inspect: vInspect, report: vReport, return: vReturn, mine: vMine, board: vBoard, km: vKm, insp: vInsp,
-    fleet: vFleet, car: vCar, garage: vGarage, dash: vDash, people: vPeople, more: vMore, settings: vMore, contact: vContact, corner: vCorner, notices: vNotices }[p];
+    fleet: vFleet, car: vCar, garage: vGarage, dash: vDash, people: vPeople, more: vMore, settings: vMore, contact: vContact, corner: vCorner, room: vRoom, notices: vNotices }[p];
   V.innerHTML = `<div class="loading">Loading…</div>`; fn(arg()); paintNoticeBar();
 }
 async function poll() {
@@ -367,7 +375,7 @@ function vHome() {
     <a class="tile" href="#report"><i>${ic("alert")}</i><b>Report a problem</b><span>Fault, accident, puncture, fuel</span></a>
     <a class="tile" href="#return"><i>${ic("gauge")}</i><b>Return km</b><span>End of shift, no queue</span></a>
     <a class="tile" href="#mine"><i>${ic("list")}</i><b>Today's submissions</b><div class="mini" id="minitoday"><span><i class="d"></i>Car checks</span><span><i class="d"></i>Complaints</span><span><i class="d"></i>Return km</span></div></a>
-    <a class="tile wide" href="#corner"><i>${ic("chat")}</i><b>Drivers Corner</b><span>Share the day, a good joke, and connect with other drivers</span></a>
+    <a class="tile wide" href="#corner"><i>${ic("chat")}</i><b>Driver's Corner</b><span>Today's motivation, in your own language</span></a>
    </div>
    <a class="btn ghost full" style="margin-top:12px" href="#contact">${ic("phone")} Contact PUMC / office</a>`;
   api("/api/mine").then(j => { const t = today(j), m = document.getElementById("minitoday"); if (!m) return;
@@ -564,8 +572,9 @@ async function vBoard(_, quiet) {
     const sec = (t, list, empty) => `<h3>${t} (${list.length})</h3><div class="card">${list.length ? list.map(carRow).join("") : `<p class="small muted" style="margin:0">${empty}</p>`}</div>`;
     const open = r.reports.filter(x => !["pumc_hold", "sent_garage", "in_garage", "returned"].includes(x.status) || !(ME.cats[x.cat] || {}).block);
     V.innerHTML = `<h2>PUMC board</h2><h3>Reports from drivers (${open.length})</h3>${open.length ? open.map(repCard).join("") : `<div class="card"><p class="small muted" style="margin:0">No open reports. </p></div>`}
-     ${sec("Back from garage – check & confirm", by("returned"), "None.")}${sec("At PUMC – awaiting decision", by("pumc_hold"), "None.")}
-     ${sec("Sent to garage – not yet received", by("sent_garage"), "None.")}${sec("In garage", by("in_garage"), "None.")}`;
+     ${sec("At PUMC – awaiting decision", by("pumc_hold"), "None.")}
+     ${sec("Sent to garage – not yet received", by("sent_garage"), "None.")}${sec("In garage", by("in_garage"), "None.")}
+     ${sec("Back from garage – check & confirm", by("returned"), "None.")}`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
 function dayPick(d, fn) { return `<input type="date" value="${esc(d)}" max="${ME.today}" onchange="${fn}(this.value)" style="border:1.5px solid var(--line);border-radius:10px;padding:7px 10px;font-size:15px">`; }
@@ -748,6 +757,7 @@ async function ackNotice(id) { try { await api("/api/notices/ack", { body: { id 
 
 async function vNotices() {
   V.innerHTML = `<h2>Announcements</h2><p class="small muted" style="margin:-8px 2px 12px">Send one message to everyone. It pops up on their phones and stays pinned until it expires.</p>
+   <a class="tile wide" href="#corner" style="margin-bottom:12px"><i>${ic("chat")}</i><b>Driver's Corner</b><span>Post today's motivation for drivers (translated automatically)</span></a>
    <div class="card"><form id="ntf" onsubmit="event.preventDefault();sendNotice(this)">
     <label class="f">Title<input name="title" maxlength="80" placeholder="e.g. New fuel card procedure"></label>
     <label class="f">Message<textarea name="body" rows="5" maxlength="1500" placeholder="Write the full message here"></textarea></label>
@@ -811,45 +821,95 @@ async function vContact() {
   } catch (e) { V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
 
-/* ================= Drivers Corner ================= */
+/* ================= Driver's Corner: daily motivation, in each driver's language ================= */
+const LNAME = { en: "English", ar: "Arabic", hi: "Hindi", ml: "Malayalam", ta: "Tamil", si: "Sinhala" };
+let MOTIV = [], MLANGS = {}, MLANG = localStorage.getItem("wk_lang") || "en", MCAN = false, MAI = true, MORIG = {};
+async function vCorner() {
+  V.innerHTML = `<h2 style="margin-bottom:4px">Driver's Corner</h2><p class="small muted" style="margin:0 2px 10px">A word of motivation for the road, every day.</p>
+    <div id="mpost"></div><div class="langs" id="mlangs"></div><div id="mlist"><div class="loading">Loading…</div></div>`;
+  try { const j = await api("/api/corner"); MOTIV = j.items; MLANGS = j.langs; MCAN = j.canPost; MAI = j.ai;
+    if (!MLANGS[MLANG]) MLANG = "en";
+    if (MCAN) document.getElementById("mpost").innerHTML = `<div class="card"><b>Post today's motivation</b>
+      <form onsubmit="event.preventDefault();motivPost(this)" style="margin-top:8px"><textarea name="t" rows="5" maxlength="1200" placeholder="Write the motivation… e.g. Every safe trip is a win. Drive calm, arrive proud." style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font:inherit"></textarea>
+      <div class="row" style="gap:8px;margin-top:8px;align-items:center"><select name="src" style="flex:1;padding:10px;border:1.5px solid var(--line);border-radius:12px;font:inherit">${Object.keys(MLANGS).map(k => `<option value="${k}">Written in ${LNAME[k]}</option>`).join("")}</select><button class="btn">Post</button></div>
+      <p class="small muted" style="margin:8px 0 0">${MAI ? "It's translated automatically into " + Object.keys(MLANGS).map(k => LNAME[k]).join(", ") + ". You can correct any translation afterwards." : "⚠️ Translation isn't switched on yet (AI binding missing), so drivers will see it as written."}</p></form></div>`;
+    motivLangs(); motivPaint();
+  } catch (e) { document.getElementById("mlist").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+function motivLangs() { const b = document.getElementById("mlangs"); if (b) b.innerHTML = Object.keys(MLANGS).map(k => `<button class="${k === MLANG ? "on" : ""}" onclick="motivLang('${k}')">${MLANGS[k]}</button>`).join(""); }
+function motivLang(k) { MLANG = k; localStorage.setItem("wk_lang", k); motivLangs(); motivPaint(); }
+const motivText = m => MORIG[m.id] || MLANG === m.src ? m.text : (m.tr[MLANG] || "");
+function motivCard(m, i) {
+  const d = new Date(m.created), today = d.toDateString() === new Date().toDateString(), t = motivText(m), rtl = !MORIG[m.id] && MLANG === "ar" && t;
+  return `<div class="card motiv${i === 0 && today ? " today" : ""}"><div class="mday">${today ? "☀️ Today" : d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}</div>
+    <div class="mtx" ${rtl ? 'dir="rtl"' : ""}>${esc(t || m.text).replace(/\n/g, "<br>")}</div>
+    ${!t ? `<p class="small muted" style="margin:6px 0 0">${LNAME[MLANG]} translation isn't ready, so this is the original (${LNAME[m.src] || m.src}).</p>` : ""}
+    <div class="mfoot"><span class="small muted">— ${esc(m.by_name)} · Management</span>${MLANG !== m.src && t ? `<button class="lnk" onclick="MORIG[${m.id}]=!MORIG[${m.id}];motivPaint()">${MORIG[m.id] ? "Show in " + LNAME[MLANG] : "Show original"}</button>` : ""}</div>
+    ${MCAN ? `<div class="row" style="gap:6px;margin-top:10px"><button class="btn ghost sm" onclick="motivEdit(${m.id})">Fix translation</button><button class="btn ghost sm" onclick="motivRetr(${m.id},this)">Translate again</button><button class="btn ghost sm" onclick="motivDel(${m.id})">Delete</button></div>` : ""}</div>`;
+}
+function motivPaint() {
+  const box = document.getElementById("mlist"); if (!box) return;
+  box.innerHTML = MOTIV.length ? MOTIV.map(motivCard).join("") + (MOTIV.length >= 20 ? `<button class="btn ghost sm" style="margin:0 auto;display:flex" onclick="motivOlder(this)">Earlier days</button>` : "")
+    : `<div class="card" style="text-align:center"><div style="font-size:40px">☀️</div><b>Welcome to Driver's Corner</b><p class="small muted">A daily word of motivation from management will appear here.</p></div>`;
+}
+async function motivOlder(b) { b.disabled = true; try { const j = await api("/api/corner?before=" + MOTIV[MOTIV.length - 1].id); MOTIV = MOTIV.concat(j.items); motivPaint(); if (j.items.length < 20) document.querySelector("#mlist > .btn")?.remove(); } catch (e) { toast(e.message); b.disabled = false; } }
+async function motivPost(f) {
+  const t = f.elements.namedItem("t").value.trim(), b = f.querySelector(".btn"); if (t.length < 3) return toast("Write the motivation first.");
+  b.disabled = true; b.textContent = "Translating…";
+  try { await api("/api/corner", { body: { text: t, src: f.elements.namedItem("src").value } }); toast("✅ Posted for all drivers"); vCorner(); }
+  catch (e) { toast(e.message); b.disabled = false; b.textContent = "Post"; }
+}
+function motivEdit(id) {
+  const m = MOTIV.find(x => x.id === id); if (!m) return;
+  const l = MLANG, cur = l === m.src ? m.text : (m.tr[l] || "");
+  sheet(`<h3 style="margin-top:0">${LNAME[l]}${l === m.src ? " (original)" : " translation"}</h3><p class="small muted">Pick another language at the top of Driver's Corner to fix that one.</p>
+    <textarea id="mfix" rows="7" ${l === "ar" ? 'dir="rtl"' : ""} style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font:inherit">${esc(cur)}</textarea>
+    <button class="btn" style="margin-top:10px;width:100%" onclick="motivSave(${id},'${l}',this)">Save</button>`);
+}
+async function motivSave(id, l, b) { b.disabled = true; try { const v = document.getElementById("mfix").value; const j = await api("/api/corner/edit", { body: { id, lang: l, text: v } });
+  const m = MOTIV.find(x => x.id === id); m.tr = j.tr; if (l === m.src) m.text = v.trim(); closeSheet(); toast("Saved"); motivPaint(); } catch (e) { toast(e.message); b.disabled = false; } }
+async function motivRetr(id, b) { b.disabled = true; b.textContent = "Translating…"; try { const j = await api("/api/corner/edit", { body: { id, retranslate: true } }); MOTIV.find(x => x.id === id).tr = j.tr; toast("Translated again"); motivPaint(); } catch (e) { toast(e.message); b.disabled = false; } }
+async function motivDel(id) { if (!confirm("Delete this motivation for everyone?")) return; try { await api("/api/corner/delete", { body: { id } }); MOTIV = MOTIV.filter(x => x.id !== id); motivPaint(); } catch (e) { toast(e.message); } }
+
+/* ================= Management Room: chat for management only ================= */
 let CHAT = [], CHATT = null, CHATLAST = 0;
 function chatHTML(m, prev) {
   if (m.deleted) return "";
   const mine = m.uid === ME.user.id, d = new Date(m.created).toDateString(), pd = prev ? new Date(prev.created).toDateString() : "";
-  const canDel = mine || role() === "admin";
+  const canDel = mine || ME.user.owner;
   return (d !== pd ? `<div class="dayline">${d === new Date().toDateString() ? "Today" : new Date(m.created).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</div>` : "") +
-    `<div class="msg ${mine ? "me" : ""}" data-id="${m.id}"><div class="who ${m.role === "admin" ? "mg" : ""}">${esc(m.name)}${m.role === "admin" ? " · Management" : ""}</div>${m.text ? `<div class="tx">${esc(m.text)}</div>` : ""}${m.photo ? `<img loading="lazy" src="${esc(media(`chat/${m.id}/p0`))}" onclick="viewImg(this.src)">` : ""}
+    `<div class="msg ${mine ? "me" : ""}" data-id="${m.id}"><div class="who mg">${esc(m.name)}</div>${m.text ? `<div class="tx">${esc(m.text)}</div>` : ""}${m.photo ? `<img loading="lazy" src="${esc(media(`mroom/${m.id}/p0`))}" onclick="viewImg(this.src)">` : ""}
      <div class="tm">${tm(m.created)}${canDel ? `<button class="del" onclick="chatDel(${m.id})">${mine ? "Delete" : "Remove"}</button>` : ""}</div></div>`;
 }
 function chatPaint(stick) {
   const box = document.getElementById("chatbox"); if (!box) return;
   const L = CHAT.filter(m => !m.deleted);
-  box.innerHTML = L.length ? L.map((m, i) => chatHTML(m, L[i - 1])).join("") : `<div class="card" style="text-align:center"><div style="font-size:40px"></div><b>Welcome to Drivers Corner</b><p class="small muted">Say hello, share how the day went, or drop a good joke. Friendly and respectful, always.</p></div>`;
+  box.innerHTML = L.length ? L.map((m, i) => chatHTML(m, L[i - 1])).join("") : `<div class="card" style="text-align:center"><b>Welcome to the Management Room</b><p class="small muted">A private space for management to discuss and decide. Drivers, PUMC and garage can't see it.</p></div>`;
   if (stick) window.scrollTo(0, document.body.scrollHeight);
 }
-async function vCorner() {
-  if (ME.user.role !== "driver") { V.innerHTML = `<h2>Drivers Corner</h2><div class="card"><p style="margin:0">Drivers Corner is private to drivers, so management can't open it, even in test mode.</p></div>`; return; }
-  V.innerHTML = `<h2 style="margin-bottom:4px">Drivers Corner</h2><p class="small muted" style="margin:0 2px 10px">A space just for drivers: share the day, a good joke, and ease the stress.</p>
-    <div class="notice small" style="margin-bottom:10px"><b>Corner rules:</b> keep it friendly and respectful, no insults, politics or religion arguments. Up to 10 messages a day, 50 words each.</div><div id="older"></div><div class="chatwrap" id="chatbox"><div class="loading">Loading…</div></div><div style="height:80px"></div>
+async function vRoom() {
+  if (ME.user.role !== "admin") { V.innerHTML = `<h2>Management Room</h2><div class="card"><p style="margin:0">The Management Room is private to management.</p></div>`; return; }
+  V.innerHTML = `<h2 style="margin-bottom:4px">Management Room</h2><p class="small muted" style="margin:0 2px 10px">🔒 Private to management. Drivers, PUMC and garage can't see it.</p>
+    <div id="older"></div><div class="chatwrap" id="chatbox"><div class="loading">Loading…</div></div><div style="height:80px"></div>
     <div class="composer"><form onsubmit="event.preventDefault();chatSend(this)"><input type="file" accept="image/*" hidden onchange="chatPhoto(this)"><button type="button" class="ib" onclick="this.form.querySelector('input[type=file]').click()" title="Photo">${ic("camera")}</button>
-      <textarea name="t" rows="1" maxlength="400" placeholder="Message…" oninput="chatType(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&matchMedia('(pointer:fine)').matches){event.preventDefault();chatSend(this.form)}"></textarea><button class="ib send" title="Send">${ic("send")}</button></form><div class="wc" id="wc"></div></div>`;
-  try { const j = await api("/api/chat"); CHAT = j.messages; CHATLAST = CHAT.length ? CHAT[CHAT.length - 1].id : 0; CHATLEFT = j.left; chatType();
+      <textarea name="t" rows="1" maxlength="1500" placeholder="Message…" oninput="chatType(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&matchMedia('(pointer:fine)').matches){event.preventDefault();chatSend(this.form)}"></textarea><button class="ib send" title="Send">${ic("send")}</button></form><div class="wc" id="wc"></div></div>`;
+  try { const j = await api("/api/room"); CHAT = j.messages; CHATLAST = CHAT.length ? CHAT[CHAT.length - 1].id : 0; chatType();
     document.getElementById("older").innerHTML = CHAT.length >= 100 ? `<button class="btn ghost sm" style="margin:0 auto 10px;display:flex" onclick="chatOlder(this)">Load earlier messages</button>` : "";
     chatPaint(true); } catch (e) { document.getElementById("chatbox").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   CHATQUIET = 0; clearInterval(CHATT); CHATT = setInterval(chatTick, 3000);
 }
 /* check for new messages every 6 s while people are chatting; slow to every 15 s after a quiet minute, every 30 s after 5 quiet minutes */
-let CHATQUIET = 0, CHATLEFT = null, CHATN = 0;
+let CHATQUIET = 0, CHATN = 0;
 function chatTick() { CHATN++; const every = CHATQUIET > 100 ? 10 : CHATQUIET > 20 ? 5 : 2; if (CHATN % every === 0) chatPoll(); CHATQUIET++; }
 const words = t => (t.trim().match(/\S+/g) || []).length;
 function chatType(t) {
   t = t || document.querySelector(".composer textarea"); if (!t) return; t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 120) + "px"; CHATQUIET = 0;
   const w = words(t.value), wc = document.getElementById("wc"); if (!wc) return;
-  wc.innerHTML = `${w ? `<span style="color:${w > 50 ? "var(--red)" : "inherit"}">${w}/50 words</span>` : ""}${CHATLEFT != null ? `${w ? " · " : ""}${CHATLEFT} of 10 messages left today` : ""}`;
+  wc.innerHTML = w > 200 ? `<span style="color:${w > 250 ? "var(--red)" : "inherit"}">${w}/250 words</span>` : "";
 }
 async function chatPoll() {
-  if (page() !== "corner") { clearInterval(CHATT); return; } if (document.hidden) return;
-  try { const j = await api("/api/chat?after=" + CHATLAST); let changed = false;
+  if (page() !== "room") { clearInterval(CHATT); return; } if (document.hidden) return;
+  try { const j = await api("/api/room?after=" + CHATLAST); let changed = false;
     if (j.gone.length) CHAT.forEach(m => { if (j.gone.includes(m.id) && !m.deleted) { m.deleted = 1; changed = true; } });
     const fresh = j.messages.filter(m => !CHAT.some(x => x.id === m.id));
     if (fresh.length) { CHAT.push(...fresh); CHATLAST = CHAT[CHAT.length - 1].id; changed = true; CHATQUIET = 0; }
@@ -857,7 +917,7 @@ async function chatPoll() {
   } catch (e) {}
 }
 async function chatOlder(b) {
-  b.disabled = true; try { const j = await api("/api/chat?before=" + CHAT[0].id); const h = document.body.scrollHeight;
+  b.disabled = true; try { const j = await api("/api/room?before=" + CHAT[0].id); const h = document.body.scrollHeight;
     CHAT = j.messages.concat(CHAT); chatPaint(false); window.scrollTo(0, document.body.scrollHeight - h);
     if (j.messages.length < 100) b.remove(); else b.disabled = false; } catch (e) { toast(e.message); b.disabled = false; }
 }
@@ -865,16 +925,16 @@ let CHATPIC = null;
 function chatPhoto(inp) { CHATPIC = inp.files && inp.files[0] || null; if (CHATPIC) toast("Photo ready – tap to send"); }
 async function chatSend(f) {
   const t = f.elements.namedItem("t"), txt = t.value.trim(), b = f.querySelector(".send"); if (!txt && !CHATPIC) return;
-  if (words(txt) > 50) { toast("Please keep messages to 50 words."); return; }
+  if (words(txt) > 250) { toast("Please keep messages to 250 words."); return; }
   b.disabled = true;
   try { const pic = CHATPIC ? await shrinkPhoto(CHATPIC) : null;
-    const j = await api("/api/chat", { body: { text: txt, photo: !!pic } }); if (j.left != null) CHATLEFT = j.left;
-    if (pic) await upload(`/api/media?kind=chat&id=${j.id}&n=0`, pic);
+    const j = await api("/api/room", { body: { text: txt, photo: !!pic } });
+    if (pic) await upload(`/api/media?kind=mroom&id=${j.id}&n=0`, pic);
     t.value = ""; chatType(t); CHATPIC = null; f.querySelector("input[type=file]").value = ""; await chatPoll(); chatPaint(true);
   } catch (e) { toast(e.message); }
   b.disabled = false;
 }
-async function chatDel(id) { if (!confirm("Delete this message?")) return; try { await api("/api/chat/delete", { body: { id } }); const m = CHAT.find(x => x.id === id); if (m) m.deleted = 1; chatPaint(false); } catch (e) { toast(e.message); } }
+async function chatDel(id) { if (!confirm("Delete this message?")) return; try { await api("/api/room/delete", { body: { id } }); const m = CHAT.find(x => x.id === id); if (m) m.deleted = 1; chatPaint(false); } catch (e) { toast(e.message); } }
 
 start();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
