@@ -4,6 +4,7 @@
 
 const INSPECTION_KEEP_DAYS = 30;   // morning-inspection photos/videos are deleted after this many days (report photos are kept)
 const PHOTO_MAX = 1_600_000, VIDEO_MAX = 30 * 1048576, VIDEO_SEC = 60, AUDIO_MAX = 4 * 1048576;   // voice notes: up to 60 s
+const DEFAULT_HELP = "1845555";   // "Hold: call for help" number (change it under More)
 const DEFAULT_SHIFTS = ["5:00 AM", "10:00 AM", "12:00 PM"];
 const DEFAULT_CONTACTS = [{ name: "Riyad Abubacker (Management)", phone: "+96556647324" }, { name: "Enoch (Management)", phone: "+96555177826" },
   { name: "Asif (Management)", phone: "+96551690379" }, { name: "Solo (Management)", phone: "+96541017319" }];
@@ -16,6 +17,7 @@ const MOTIV_MAX = 1200;                     // Driver's Corner: longest daily mo
 const LANGS = { en: "English", ar: "العربية", hi: "हिन्दी", ml: "മലയാളം", ta: "தமிழ்", si: "සිංහල" };
 const dayStart = () => Date.parse(kwDay() + "T00:00:00+03:00");
 const CHECK_LABELS = [["dash", "Dashboard warning lights"], ["ac", "AC"], ["lights", "Lights & indicators"], ["audio", "Bluetooth & radio"], ["tyres", "Tyres"], ["body", "Body damage"], ["clean", "Cleanliness"]];
+const START_REASONS = { dash: ["warning", "Dashboard warning signs"], ac: ["ac", "AC smell / not cooling"], bt: ["electrical", "Bluetooth not connecting"], other: ["other", "Other"] };
 const CATS = {                       // report categories; block:false = the car stays "fit" (e.g. low fuel)
   ac: { label: "AC (smell / not cooling)", block: true }, brakes: { label: "Brakes", block: true },
   suspension: { label: "Suspension / steering", block: true }, tyre: { label: "Tyre / puncture", block: true },
@@ -24,13 +26,14 @@ const CATS = {                       // report categories; block:false = the car
   fuel: { label: "Low fuel", block: false }, other: { label: "Other", block: true }
 };
 const STATUS = {
-  fit: "Fit for use", reported: "Reported by driver", acknowledged: "PUMC notified – returning",
+  fit: "Fit for use", reported: "Not fit – reported by driver", acknowledged: "PUMC notified – returning",
   pumc_hold: "At PUMC – awaiting garage", sent_garage: "Sent to garage", in_garage: "In garage",
   returned: "Repaired – back at PUMC", retired: "Removed from fleet"
 };
 /* who may move a car from which status to which */
 const ACTIONS = {
-  ack:         { roles: ["pumc", "admin"],   from: ["reported"], to: "acknowledged", label: "Acknowledged report" },
+  ack:         { roles: ["pumc", "admin"],   from: ["reported"], to: "acknowledged", label: "Acknowledged: return to PUMC" },   // driver said it's drivable
+  help:        { roles: ["pumc", "admin"],   from: ["reported"], to: "acknowledged", label: "Hold: call for help" },            // driver said it's NOT safe
   arrived:     { roles: ["pumc", "admin"],   from: ["reported", "acknowledged"], to: "pumc_hold", label: "Car back at PUMC" },
   send_garage: { roles: ["pumc", "admin"],   from: ["reported", "acknowledged", "pumc_hold", "returned"], to: "sent_garage", label: "Sent to garage" },
   receive:     { roles: ["garage", "admin"], from: ["sent_garage"], to: "in_garage", label: "Received at garage" },
@@ -89,7 +92,7 @@ function setup(env) {
     `CREATE TABLE IF NOT EXISTS dreq(id INTEGER PRIMARY KEY AUTOINCREMENT, khash TEXT UNIQUE, dhash TEXT, uid INTEGER, typed TEXT, kind TEXT, status TEXT DEFAULT 'pending', decided_by TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT UNIQUE, uid INTEGER, p256dh TEXT, auth TEXT, created INTEGER)`,
     `CREATE TABLE IF NOT EXISTS motiv(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, by_name TEXT, text TEXT, src TEXT, tr TEXT, deleted INTEGER DEFAULT 0, created INTEGER)`
-  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN pending INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN staff_id TEXT", "ALTER TABLE reports ADD COLUMN staff_id TEXT", "ALTER TABLE inspections ADD COLUMN staff_id TEXT", "ALTER TABLE returns ADD COLUMN staff_id TEXT"]
+  ].map(s => env.DB.prepare(s))).then(() => Promise.all(["ALTER TABLE inspections ADD COLUMN km INTEGER", "ALTER TABLE reports ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE events ADD COLUMN audio INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN owner INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN pending INTEGER DEFAULT 0", "ALTER TABLE users ADD COLUMN staff_id TEXT", "ALTER TABLE reports ADD COLUMN staff_id TEXT", "ALTER TABLE inspections ADD COLUMN staff_id TEXT", "ALTER TABLE returns ADD COLUMN staff_id TEXT", "ALTER TABLE reports ADD COLUMN reply TEXT"]
       .map(q => env.DB.prepare(q).run().catch(() => {}))))
     // the person who set the app up is the App admin (builder)
     .then(() => env.DB.prepare("UPDATE users SET owner=1 WHERE id=(SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE owner=1)").run().catch(() => {}))
@@ -262,7 +265,7 @@ async function api(req, env, url, ctx) {
   if (p === "/api/logout" && POST) { if (u) await run(env, "DELETE FROM sessions WHERE token=?", u.token); return json({ ok: true }); }
   if (p === "/api/me") {
     need(u);
-    return json({ user: pubUser(u), shifts: await getSetting(env, "shifts", DEFAULT_SHIFTS), contacts: await getSetting(env, "contacts", DEFAULT_CONTACTS), cats: CATS, statuses: STATUS, today: kwDay() });
+    return json({ user: pubUser(u), shifts: await getSetting(env, "shifts", DEFAULT_SHIFTS), contacts: await getSetting(env, "contacts", DEFAULT_CONTACTS), help: await getSetting(env, "help_phone", DEFAULT_HELP), cats: CATS, statuses: STATUS, today: kwDay() });
   }
 
   /* ---------- media ---------- */
@@ -380,15 +383,29 @@ async function api(req, env, url, ctx) {
   /* ---------- driver submissions ---------- */
   if (p === "/api/report" && POST) {
     need(u);
-    const b = await body(req), c = await carByPlate(env, b.plate), cat = CATS[b.cat] ? b.cat : "other";
+    const b = await body(req), c = await carByPlate(env, b.plate), sc = !!b.startcheck;
     if (c.status === "retired") throw new E("This car has been removed from the fleet.");
-    const text = String(b.text || "").trim().slice(0, 600);
-    if (cat === "other" && text.length < 3 && !b.voice) throw new E("Please describe the problem, or record a voice note.");
+    let cat = CATS[b.cat] ? b.cat : "other", text = String(b.text || "").trim().slice(0, 600), action;
+    if (sc) {   // quick start-of-shift check: "Car fit? No" + reasons
+      const rs = (Array.isArray(b.reasons) ? b.reasons : []).filter(k => START_REASONS[k]);
+      if (!rs.length) throw new E("Please choose what's wrong.");
+      if (rs.includes("other") && text.length < 3) throw new E("Please type what the other problem is.");
+      cat = START_REASONS[rs[0]][0];
+      text = (rs.filter(k => k !== "other").map(k => START_REASONS[k][1]).concat(rs.includes("other") ? [text] : []).join(", ")).slice(0, 600);
+      action = "Not fit for duty: " + text.slice(0, 120);
+    } else {
+      if (cat === "other" && text.length < 3 && !b.voice) throw new E("Please describe the problem, or record a voice note.");
+      action = `Reported: ${CATS[cat].label}`;
+    }
     const r = await run(env, "INSERT INTO reports(car_id,plate,uid,name,staff_id,cat,drivable,text,lat,lng,created,day) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-      c.id, c.plate, u.id, u.name, u.staff_id || null, cat, b.drivable ? 1 : 0, text, +b.lat || null, +b.lng || null, now(), kwDay());
+      c.id, c.plate, u.id, u.name, u.staff_id || null, cat, sc || b.drivable ? 1 : 0, text, +b.lat || null, +b.lng || null, now(), kwDay());
     const blocks = CATS[cat].block;
-    if (blocks && c.status === "fit") await setStatus(env, c, "reported", u, `Reported: ${CATS[cat].label}`, text);
-    else await logEvent(env, c, u, `Reported: ${CATS[cat].label}`, c.status, text);
+    if (blocks && c.status === "fit") await setStatus(env, c, "reported", u, action, sc ? "" : text);
+    else await logEvent(env, c, u, action, c.status, sc ? "" : text);
+    // tell the foreman (PUMC) on their phones
+    const subs = await all(env, "SELECT ps.* FROM push_subs ps JOIN users us ON us.id=ps.uid WHERE us.role='pumc' AND us.active=1 LIMIT 40");
+    if (subs.length && ctx) { const msg = { title: sc ? `🚫 ${c.plate} not fit for duty` : `New report: ${c.plate}`, body: `${u.name}${u.staff_id ? " (ID " + u.staff_id + ")" : ""}: ${sc ? text : CATS[cat].label + (text ? " – " + text : "")}${!sc && !b.drivable ? " · NOT safe to drive" : ""}`,
+      tag: "wy-new-" + r.meta.last_row_id, important: sc || !b.drivable, url: "/#board" }, auth = {}; ctx.waitUntil(Promise.all(subs.map(sb => pushOne(env, sb, msg, url.origin, auth)))); }
     return json({ id: r.meta.last_row_id, blocked: blocks });
   }
   if (p === "/api/inspect" && POST) {
@@ -432,7 +449,17 @@ async function api(req, env, url, ctx) {
     const c = await one(env, "SELECT * FROM cars WHERE id=?", +b.car || 0); if (!c) throw new E("Car not found", 404);
     if (!A.from.includes(c.status)) throw new E(`This car is "${STATUS[c.status]}", so that step isn't possible now. Refresh to see the latest.`, 409);
     const eventId = await setStatus(env, c, A.to, u, A.label, String(b.note || "").slice(0, 400));
-    if (b.action === "ack") await run(env, "UPDATE reports SET ack_by=?, ack_at=? WHERE car_id=? AND open=1 AND ack_at IS NULL", u.name, now(), c.id);
+    if (b.action === "ack" || b.action === "help") {   // PUMC's reply goes to the driver(s) who reported this car
+      const reps = await all(env, "SELECT DISTINCT uid FROM reports WHERE car_id=? AND open=1", c.id);
+      await run(env, "UPDATE reports SET ack_by=COALESCE(ack_by, ?), ack_at=COALESCE(ack_at, ?), reply=? WHERE car_id=? AND open=1", u.name, now(), b.action === "ack" ? "return" : "help", c.id);
+      const help = await getSetting(env, "help_phone", DEFAULT_HELP), ids = reps.map(r => r.uid).filter(Boolean);
+      if (ids.length && ctx) {
+        const subs = await all(env, `SELECT * FROM push_subs WHERE uid IN (${ids.map(() => "?").join(",")}) LIMIT 40`, ...ids);
+        const msg = b.action === "ack" ? { title: "PUMC: Acknowledged", body: `${c.plate}: please return the car to PUMC.`, tag: "wy-rep-" + c.id, url: "/#mine" }
+          : { title: "PUMC: Hold – don't drive", body: `${c.plate}: do not drive. Call for help on ${help}.`, tag: "wy-rep-" + c.id, important: true, url: "/#mine" }, auth = {};
+        if (subs.length) ctx.waitUntil(Promise.all(subs.map(sb => pushOne(env, sb, msg, url.origin, auth))));
+      }
+    }
     if (A.to === "fit") await run(env, "UPDATE reports SET open=0 WHERE car_id=? AND open=1", c.id);
     return json({ ok: true, status: A.to, eventId });
   }
@@ -550,6 +577,10 @@ async function api(req, env, url, ctx) {
       const shifts = (Array.isArray(b.shifts) ? b.shifts : []).map(s => String(s).trim().slice(0, 20)).filter(Boolean).slice(0, 10);
       if (!shifts.length) throw new E("Add at least one shift.");
       await save("shifts", shifts); out.shifts = shifts;
+    }
+    if (b.help_phone != null) {
+      const h = String(b.help_phone).replace(/[^\d+]/g, "").slice(0, 16); if (h.replace(/\D/g, "").length < 3) throw new E("Enter the help number.");
+      await save("help_phone", h); out.help = h;
     }
     if (b.contacts != null) {   // lines: "Name, number"
       const contacts = String(b.contacts).split(/\n+/).map(l => { const m = l.trim().match(/^(.*?)[,:\-–]?\s*(\+?[\d\s()]{7,})$/); return m ? { name: m[1].replace(/[,:\-–]\s*$/, "").trim().slice(0, 40) || "Contact", phone: cleanPhone(m[2]) } : null; }).filter(Boolean).slice(0, 12);
