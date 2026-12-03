@@ -509,7 +509,7 @@ function vCarStatus(p) {   // simple start of shift: plate → routine checks do
     <div class="card qstep" id="notfit" hidden><b class="qq" style="color:var(--red)">What's wrong?</b><p class="small muted" style="margin:2px 0 10px">Tap everything that applies.</p>
      <div class="chips rsn">${[["dash", "Dashboard warning signs"], ["ac", "AC smell / not cooling"], ["bt", "Bluetooth not connecting"], ["other", "Other"]].map(([k, l]) => `<button type="button" class="chip" data-r="${k}" onclick="this.classList.toggle('on');rsnOther(this.form)">${l}</button>`).join("")}</div>
      <label class="f othr" hidden style="margin-top:10px">What else?<textarea name="otext" rows="2" maxlength="300"></textarea></label>
-     <p class="err nerr"></p><button type="button" class="btn full red" onclick="sendNotFit(this.form)">Send to PUMC</button></div>
+     <p class="err nerr"></p><button type="button" class="btn full red" onclick="sendNotFit(this.form)">DON'T DRIVE: inform the foreman</button></div>
     <div id="fitgo" hidden>
      <div class="card qstep"><b class="qq">Kilometres</b><input name="km" type="number" inputmode="numeric" min="1" placeholder="e.g. 48215" style="width:100%;margin-top:10px;font-size:26px;font-weight:700;padding:12px;border:1.5px solid var(--line);border-radius:14px"></div>
      <div class="card qstep"><b class="qq">Photos & video</b>
@@ -542,10 +542,10 @@ async function sendNotFit(f) {
   if (!reasons.length) { er.textContent = "Please tap what's wrong."; return; }
   b.disabled = true; b.textContent = "Sending…";
   try { await api("/api/report", { body: { plate: plateV, startcheck: true, reasons, text: f.elements.namedItem("otext").value } });
-    V.innerHTML = `<div class="card" style="text-align:center;border-top:6px solid var(--red)"><div style="font-size:46px;margin-top:6px">🚫</div><h2 style="margin:8px 0 4px">Sent to PUMC</h2>
-      <p>${plate(plateV)}</p><p><b>This car is now marked “Not fit”.</b><br>The foreman has been told. Please ask PUMC for another car.</p>
+    V.innerHTML = `<div class="card" style="text-align:center;border-top:6px solid var(--red)"><div style="font-size:46px;margin-top:6px">🚫</div><h2 style="margin:8px 0 4px;color:var(--red)">DON'T DRIVE</h2><p style="margin:0 0 6px;font-weight:600">The foreman has been informed.</p>
+      <p>${plate(plateV)}</p><p><b>This car is now marked “Not fit”.</b><br>Please ask the foreman for another car.</p>
       <a class="btn full" href="#contact">${ic("phone")} Contact PUMC</a><a class="btn ghost full" style="margin-top:8px" href="#home">Done</a></div>`;
-  } catch (e) { er.textContent = e.message; b.disabled = false; b.textContent = "Send to PUMC"; }
+  } catch (e) { er.textContent = e.message; b.disabled = false; b.textContent = "DON'T DRIVE: inform the foreman"; }
 }
 function celebrate(pl, km) {
   if (navigator.vibrate) navigator.vibrate([60, 60, 120]);
@@ -666,7 +666,7 @@ async function vMine() {
 const ACT = { ack: ["Acknowledged: return to PUMC", "", "Tell the driver to bring the car back to PUMC?"], help: ["Hold: call for help", "red", ""], arrived: ["Car is back at PUMC", "ghost", "Car is back at PUMC?"], send_garage: ["Send to garage", "", "Send this car to the garage?"],
   fit: ["Fit for use", "green", "Mark this car fit for use? Drivers will be allowed to take it again."], receive: ["Receive car", "", "Confirm the car has arrived at the garage?"],
   repaired: ["Repaired – return to PUMC", "green", "Mark repairs done and car returned to PUMC?"], hold: ["Hold at PUMC", "ghost", "Take this car off the road and hold it at PUMC?"] };
-const NEXT = { reported: ["ack", "help", "arrived", "send_garage", "fit"], acknowledged: ["arrived", "send_garage", "fit"], pumc_hold: ["send_garage", "fit"], returned: ["fit", "send_garage"], sent_garage: ["receive"], in_garage: ["repaired"], fit: ["hold"] };
+const NEXT = { reported: ["ack", "help", "arrived", "send_garage", "fit"], acknowledged: ["arrived", "send_garage"], pumc_hold: ["send_garage", "fit"], returned: ["fit", "send_garage"], sent_garage: ["receive"], in_garage: ["repaired"], fit: ["hold"] };
 const ROLEACT = { pumc: ["ack", "help", "arrived", "send_garage", "fit", "hold"], garage: ["receive", "repaired"], admin: Object.keys(ACT) };
 const actBtns = c => (NEXT[c.status] || []).filter(a => ROLEACT[role()].includes(a) && (a !== "hold" || page() === "car") && !(a === "ack" && c.drivable === false) && !(a === "help" && c.drivable === true))
   .map(a => `<button class="btn sm ${ACT[a][1]}" onclick="doAct(${c.id},'${a}','${esc(c.plate)}')">${a === "help" ? `Hold: call for help (${esc(ME.help || "")})` : ACT[a][0]}</button>`).join("");
