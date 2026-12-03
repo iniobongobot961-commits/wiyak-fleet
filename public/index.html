@@ -987,9 +987,23 @@ function vMore() {
     <button class="btn" style="margin-top:8px" onclick="saveContacts(this)">Save contacts</button></div>
    <div class="card" id="feedcard"><b>Connect the foreman's spreadsheet</b><p class="small muted">Live links the spreadsheet can read. Keep them private: anyone with a link can see the data.</p><div id="feedlinks" class="small muted">Loading…</div></div>
    <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#history">History</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
+   ${ME.user.owner ? `<div class="card" style="border:1.5px solid var(--red)"><b style="color:var(--red)">Start fresh</b><p class="small muted">Clear all test data before the app goes live. People, Staff IDs and settings stay.</p><button class="btn ghost full" style="color:var(--red);border-color:var(--red)" onclick="resetApp()">Clear all test data</button></div>` : ""}
    ${ME.user.owner ? `<div class="card"><b>Deletion record</b><p class="small muted">Every account and update deleted, by whom and when. Only you can see this, and it can't be erased.</p><div id="auditlist" class="small muted">Loading…</div></div>` : ""}
    <div class="card"><b>Invite people</b><p class="small muted">Send people the app link. They tap “New here? Create an account”, and management approves them under People. No PINs.</p><button class="btn ghost" onclick="shareApp()">Share the app link</button></div>`;
   loadFeed(); if (ME.user.owner) loadAudit();
+}
+function resetApp() {
+  const box = sheet(`<b style="font-size:18px;color:var(--red)">Clear all test data?</b>
+    <p class="small">This deletes <b>every report, car check, km reading, photo, video and the whole history</b>. Every car goes back to “Fit for use”.</p>
+    <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" id="rchat" checked> Also delete Updates, Management Room messages and Driver's Corner posts</label>
+    <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:8px 0 12px"><input type="checkbox" id="rcars"> Also delete all cars (only if they were test cars)</label>
+    <p class="small muted">People, Staff IDs and settings are kept. This can't be undone.</p>
+    <label class="f">Type <b>CLEAR</b> to confirm<input id="rconf" autocomplete="off" style="text-transform:uppercase"></label>
+    <p class="err" id="rerr"></p><button class="btn full red" id="rgo">Clear all test data</button><button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Cancel</button>`);
+  box.querySelector("#rgo").onclick = async e => { e.target.disabled = true; e.target.textContent = "Clearing…";
+    try { const j = await api("/api/reset", { body: { confirm: document.getElementById("rconf").value, chats: document.getElementById("rchat").checked, cars: document.getElementById("rcars").checked } });
+      closeSheet(); toast(`All test data cleared ✓ (${j.files} files)`); location.hash = "#dash"; }
+    catch (err) { document.getElementById("rerr").textContent = err.message; e.target.disabled = false; e.target.textContent = "Clear all test data"; } };
 }
 async function loadAudit() {
   const box = document.getElementById("auditlist"); if (!box) return;
