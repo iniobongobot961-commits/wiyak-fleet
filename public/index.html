@@ -884,15 +884,15 @@ function vMore() {
     <button class="btn" style="margin-top:8px" onclick="saveContacts(this)">Save contacts</button></div>
    <div class="card" id="feedcard"><b>Connect the foreman's spreadsheet</b><p class="small muted">Live links the spreadsheet can read. Keep them private: anyone with a link can see the data.</p><div id="feedlinks" class="small muted">Loading…</div></div>
    <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
-   ${ME.user.owner ? `<div class="card"><b>Deletion record</b><p class="small muted">Every account deleted, by whom and when. Only you can see this, and it can't be erased.</p><div id="auditlist" class="small muted">Loading…</div></div>` : ""}
+   ${ME.user.owner ? `<div class="card"><b>Deletion record</b><p class="small muted">Every account and update deleted, by whom and when. Only you can see this, and it can't be erased.</p><div id="auditlist" class="small muted">Loading…</div></div>` : ""}
    <div class="card"><b>Invite people</b><p class="small muted">Send people the app link. They tap “New here? Create an account”, and management approves them under People. No PINs.</p><button class="btn ghost" onclick="shareApp()">Share the app link</button></div>`;
   loadFeed(); if (ME.user.owner) loadAudit();
 }
 async function loadAudit() {
   const box = document.getElementById("auditlist"); if (!box) return;
   try { const j = await api("/api/audit");
-    box.innerHTML = j.items.length ? j.items.map(a => `<div class="item"><div class="grow"><b style="color:var(--ink)">${esc(a.target)}</b> <span class="tiny">${esc(a.phone)} · ${ROLE[a.role] || ""}</span>
-      <div class="small" style="color:${/everything/.test(a.action) ? "var(--red)" : "var(--ink)"}">${esc(a.action)}${a.detail ? " · " + esc(a.detail) : ""}</div><div class="tiny muted">By ${esc(a.by_name)} · ${ago(a.created)}</div></div></div>`).join("") : "No deletions yet.";
+    box.innerHTML = j.items.length ? j.items.map(a => `<div class="item"><div class="grow"><b style="color:var(--ink)">${esc(a.target)}</b> <span class="tiny">${[a.phone, ROLE[a.role]].filter(Boolean).map(esc).join(" · ")}</span>
+      <div class="small" style="color:${/everything/.test(a.action) ? "var(--red)" : /update/.test(a.action) ? "var(--blue)" : "var(--ink)"}">${esc(a.action)}${a.detail ? " · " + esc(a.detail) : ""}</div><div class="tiny muted">By ${esc(a.by_name)} · ${ago(a.created)}</div></div></div>`).join("") : "No deletions yet.";
   } catch (e) { box.textContent = e.message; }
 }
 async function loadFeed(renew) {
@@ -965,7 +965,7 @@ async function loadSent() {
       ${n.body ? `<div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(n.body.length > 160 ? n.body.slice(0, 160) + "…" : n.body)}</div>` : ""}${n.audio ? audioTag(`nt/${n.id}/a`) : ""}
       <div class="small muted" style="margin-top:8px">To ${AUD[n.audience]} · ${ago(n.created)} · ${n.live ? `showing until ${new Date(n.expires).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "ended"}</div>
       <div class="small" style="margin-top:6px"><b>Read by ${n.read} of ${n.recipients}</b></div><div class="bar"><div style="width:${n.recipients ? Math.round(n.read / n.recipients * 100) : 0}%"></div></div>
-      <div class="row" style="margin-top:10px"><button class="btn ghost sm" onclick="whoRead(${n.id})">Who has read it</button>${n.live && n.read < n.recipients ? `<button class="btn ghost sm" onclick="remindPush(${n.id},this)">🔔 Remind unread</button>` : ""}${n.live ? `<button class="btn ghost sm" onclick="endNotice(${n.id})">End now</button>` : ""}</div></div>`).join("")
+      <div class="row" style="margin-top:10px"><button class="btn ghost sm" onclick="whoRead(${n.id})">Who has read it</button>${n.live && n.read < n.recipients ? `<button class="btn ghost sm" onclick="remindPush(${n.id},this)">🔔 Remind unread</button>` : ""}${n.live ? `<button class="btn ghost sm" onclick="endNotice(${n.id})">End now</button>` : ""}${n.uid === ME.user.id || ME.user.owner ? `<button class="btn ghost sm" style="color:var(--red);border-color:var(--red)" onclick="delNotice(${n.id})">Delete</button>` : ""}</div></div>`).join("")
       : `<div class="card"><p class="small muted" style="margin:0">No updates yet.</p></div>`;
   } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
@@ -999,6 +999,10 @@ async function remindPush(id, b) {
   if (!confirm("Send a phone notification to everyone who hasn't read this yet?")) return;
   b.disabled = true; const sent = await pushFan(id, true, b);
   toast(sent ? `Reminder sent to ${sent} phone${sent === 1 ? "" : "s"} ✓` : "Nobody to remind with notifications on. Use “Who has read it” to call them."); b.disabled = false; b.textContent = "🔔 Remind unread";
+}
+async function delNotice(id) {
+  if (!confirm("Delete this update completely? It disappears from everyone's phone and from this list. This can't be undone.")) return;
+  try { await api("/api/notices/delete", { body: { id } }); toast("Update deleted"); vNotices(); } catch (e) { toast(e.message); }
 }
 async function endNotice(id) { if (!confirm("Stop showing this update?")) return; try { await api("/api/notices/end", { body: { id } }); loadSent(); } catch (e) { toast(e.message); } }
 
