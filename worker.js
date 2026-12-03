@@ -34,7 +34,7 @@ const ACTIONS = {
   arrived:     { roles: ["pumc", "admin"],   from: ["reported", "acknowledged"], to: "pumc_hold", label: "Car back at PUMC" },
   send_garage: { roles: ["pumc", "admin"],   from: ["reported", "acknowledged", "pumc_hold", "returned"], to: "sent_garage", label: "Sent to garage" },
   receive:     { roles: ["garage", "admin"], from: ["sent_garage"], to: "in_garage", label: "Received at garage" },
-  repaired:    { roles: ["garage", "admin"], from: ["in_garage"], to: "returned", label: "Repaired – returned to PUMC" },
+  repaired:    { roles: ["garage", "admin"], from: ["in_garage"], to: "fit", label: "Repaired – returned to PUMC, fit for use" },   // garage's return makes the car fit; PUMC can still hold it
   fit:         { roles: ["pumc", "admin"],   from: ["reported", "acknowledged", "pumc_hold", "returned"], to: "fit", label: "Checked – fit for use" },
   hold:        { roles: ["pumc", "admin"],   from: ["fit"], to: "pumc_hold", label: "Held at PUMC" }
 };
