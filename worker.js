@@ -493,11 +493,30 @@ async function api(req, env, url, ctx) {
       one(env, "SELECT COUNT(*) n FROM reports WHERE day=?", d), one(env, "SELECT COUNT(*) n FROM inspections WHERE day=?", d),
       one(env, "SELECT COUNT(*) n, SUM(km - COALESCE(prev_km, km)) dist FROM returns WHERE day=?", d),
       all(env, "SELECT * FROM events ORDER BY id DESC LIMIT 150")]);
+    const back = await one(env, "SELECT COUNT(DISTINCT e.car_id) n FROM events e JOIN cars c ON c.id=e.car_id WHERE e.action LIKE 'Repaired%' AND e.created>=? AND c.status='fit'", dayStart());
     const c = Object.fromEntries(counts.map(x => [x.status, x.n])), rm = await riskMap(env), ids = Object.keys(rm).filter(id => rm[id].level);
     const cars = ids.length ? await all(env, `SELECT id,plate,model,status FROM cars WHERE id IN (${ids.map(() => "?").join(",")}) AND status<>'retired'`, ...ids.map(Number)) : [];
     const risk = cars.map(x => ({ ...x, ...rm[x.id] })).sort((a, b) => (b.level === "high") - (a.level === "high") || b.r30 + b.g90 - a.r30 - a.g90);
     return json({ counts: c, total: counts.filter(x => x.status !== "retired").reduce((a, x) => a + x.n, 0),
-      today: { reports: rep.n, inspections: ins.n, returns: ret.n, km: ret.dist || 0 }, events, day: d, risk });
+      today: { reports: rep.n, inspections: ins.n, returns: ret.n, km: ret.dist || 0, backFit: back.n }, events, day: d, risk });
+  }
+  if (p === "/api/history") {   // every reported car: who reported what, then each step with its date
+    need(u, ["pumc", "admin"]);
+    const before = +q.get("before") || 0, plateQ = plateKey(q.get("plate"));
+    const reps = await all(env, `SELECT r.id, r.car_id, r.plate, r.name, r.staff_id, r.cat, r.text, r.drivable, r.reply, r.created, c.status FROM reports r JOIN cars c ON c.id=r.car_id
+      WHERE 1=1 ${before ? "AND r.id<?" : ""} ${plateQ ? "AND c.pkey LIKE ?" : ""} ORDER BY r.id DESC LIMIT 40`, ...(before ? [before] : []), ...(plateQ ? ["%" + plateQ + "%"] : []));
+    const ids = [...new Set(reps.map(r => r.car_id))];
+    const evs = ids.length ? await all(env, `SELECT car_id, action, status, name, note, created FROM events WHERE car_id IN (${ids.map(() => "?").join(",")}) AND created>=? ORDER BY id`, ...ids, Math.min(...reps.map(r => r.created))) : [];
+    const items = reps.map(r => {
+      const steps = [];
+      for (const e of evs) {
+        if (e.car_id !== r.car_id || e.created < r.created || /^(Reported:|Not fit for duty:|Report noted)/.test(e.action)) continue;
+        steps.push({ action: e.action, status: e.status, name: e.name, note: e.note, created: e.created });
+        if (e.status === "fit") break;   // repair finished
+      }
+      return { ...r, label: (CATS[r.cat] || CATS.other).label, steps };
+    });
+    return json({ items, next: reps.length === 40 ? reps[reps.length - 1].id : null });
   }
   if (p === "/api/export") {
     need(u, ["pumc", "admin"]);
