@@ -843,14 +843,12 @@ async function vDash(_, quiet) {
       <div style="display:flex;align-items:baseline;gap:8px;margin:2px 0 10px"><b style="font-size:40px;color:var(--green);line-height:1">${fit}</b><span class="muted" style="font-size:18px">of ${j.total}</span></div>
       <div style="height:10px;border-radius:8px;background:#eef1f7;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--green)"></div></div>
       <div class="small" style="margin-top:8px;color:${off ? "var(--red)" : "var(--green)"};font-weight:600">${off ? `${off} car${off === 1 ? "" : "s"} off the road` : "All cars on the road ✓"}</div></a>
-     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 ${n("reported", "acknowledged") ? 6 : 12}px">
+     <div class="small" style="margin:14px 4px 0;font-weight:700;color:var(--blue)">${longDate()}</div>
+     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 ${n("reported", "acknowledged") ? 6 : 12}px">
       ${box(n("pumc_hold", "returned"), "At PUMC", "var(--amber)", "#board")}${box(n("sent_garage"), "Sent to garage", "var(--orange)", "#board")}
       ${box(n("in_garage"), "At garage", "var(--red)", "#board")}${box(j.today.backFit || 0, "Returned to PUMC as fit (today)", "var(--green)", "#history")}</div>
      ${n("reported", "acknowledged") ? `<a href="#board" class="small" style="display:block;margin:0 4px 12px;color:var(--orange);font-weight:600">⚠️ ${n("reported", "acknowledged")} just reported – waiting to come back to PUMC ›</a>` : ""}
-     <div class="card" style="padding:12px 14px"><div class="small muted" style="margin-bottom:6px">Today</div>
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);text-align:center;gap:4px">
-       ${[[j.today.reports, "Reports", "#board"], [j.today.inspections, "Car checks", "#insp"], [j.today.returns, "Returned", "#km"], [(j.today.km || 0).toLocaleString(), "Km", "#km"]].map(([v, l, h]) => `<a href="${h}" style="text-decoration:none;color:inherit"><b style="display:block;font-size:20px">${v}</b><span class="tiny muted">${l}</span></a>`).join("")}</div></div>
-     <h3>Latest complaints</h3>${complaintsHTML(j.events)}
+     <h3>Latest complaints (${todayCars(j.events)})</h3><div class="small" style="margin:-6px 4px 8px;font-weight:700;color:var(--blue)">${longDate()}</div>${complaintsHTML(j.events)}
      ${j.risk && j.risk.length ? riskHTML(j.risk) : ""}`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
@@ -884,7 +882,7 @@ function activityHTML(E) {
   const none = t => `<p class="small muted" style="margin:6px 0">${t}</p>`;
   const cHTML = complaints.length ? complaints.map(({ rep, top, text, what }) => `<a class="item" href="#car/${rep.car_id}" style="text-decoration:none;color:inherit;align-items:flex-start">
       <span style="font-size:18px">⚠️</span><div class="grow">${plate(rep.plate)} <b class="small">${esc(text || what)}</b>
-      ${text ? `<div class="tiny muted">${esc(what)}</div>` : ""}<div class="small" style="margin-top:3px">Reported by <b>${esc(rep.name)}</b> <span class="muted">· ${ago(rep.created)}</span>${rep.audio ? ` <span class="tiny" style="color:var(--blue)">· voice note</span>` : ""}</div></div></a>`).join("") : none("No complaints yet.");
+      ${text ? `<div class="tiny muted">${esc(what)}</div>` : ""}<div class="small" style="margin-top:3px">Reported by <b>${esc(rep.name)}</b> <span class="muted">· ${dmy(rep.created)} · ${ago(rep.created)}</span>${rep.audio ? ` <span class="tiny" style="color:var(--blue)">· voice note</span>` : ""}</div></div></a>`).join("") : none("No complaints yet.");
   const sHTML = status.length ? status.map(({ items }) => { const t = items[0], rep = items.find(e => /^(Reported:|Not fit for duty:)/.test(e.action));
       return `<a class="item" href="#car/${t.car_id}" style="text-decoration:none;color:inherit;align-items:flex-start;border-left:5px solid ${(ST[t.status] || ST.fit)[1]};padding-left:10px">
       <div class="grow">${plate(t.plate)}<div class="small" style="margin-top:4px;font-weight:700;color:${(ST[t.status] || ST.fit)[1]}">${esc(statusWords(items))}</div>
@@ -896,6 +894,8 @@ function activityHTML(E) {
       <div style="flex:0 0 100%;scroll-snap-align:start;min-width:0">${cHTML}</div><div style="flex:0 0 100%;scroll-snap-align:start;min-width:0">${sHTML}</div></div>
     <p class="tiny muted" style="text-align:center;margin:8px 0 0">Swipe for ${ACTTAB ? "Complaints" : "Status"} ↔</p></div>`;
 }
+const longDate = () => new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kuwait" });
+const todayCars = E => new Set(E.filter(e => /^(Reported:|Not fit for duty:)/.test(e.action) && dmy(e.created) === dmy(Date.now())).map(e => e.car_id)).size;   // cars reported today
 function complaintsHTML(E) {   // the Complaints slide on its own
   const h = activityHTML(E), m = h.match(/scroll-snap-align:start;min-width:0">([\s\S]*?)<\/div><div style="flex:0 0 100%/);
   return `<div class="card" style="padding:6px 12px">${m ? m[1] : ""}<a class="small" href="#history" style="display:block;text-align:center;padding:8px 0 4px">See full history ›</a></div>`;
