@@ -552,6 +552,23 @@ async function api(req, env, url, ctx) {
     await run(env, "UPDATE dreq SET status='approved', decided_by=? WHERE uid=? AND status='pending'", u.name, x.id);   // their phone gets in by itself
     return json({ ok: true, user: pubUser({ ...x, role, active: 1, pending: 0 }) });
   }
+  if (p === "/api/reset" && POST) {   // App admin only: clear test data before going live (people and settings stay)
+    need(u, ["admin"]); if (!u.owner) throw new E("Only the App admin can do this.", 403);
+    const b = await body(req); if (String(b.confirm || "").trim().toUpperCase() !== "CLEAR") throw new E("Type CLEAR to confirm.");
+    const prefixes = ["rep/", "insp/", "ret/", "ev/"].concat(b.chats ? ["nt/", "mroom/"] : []);
+    let files = 0;
+    for (const prefix of prefixes) {
+      let cursor;
+      do { const L = await env.MEDIA.list({ prefix, cursor, limit: 1000 }); const keys = L.objects.map(o => o.key);
+        if (keys.length) { await env.MEDIA.delete(keys); files += keys.length; } cursor = L.truncated ? L.cursor : null; } while (cursor);
+    }
+    for (const t of ["reports", "inspections", "returns", "events"]) await run(env, `DELETE FROM ${t}`);
+    if (b.chats) for (const t of ["notice_reads", "notices", "mroom", "motiv"]) await run(env, `DELETE FROM ${t}`);
+    if (b.cars) await run(env, "DELETE FROM cars"); else await run(env, "UPDATE cars SET status='fit', last_km=NULL, updated=? WHERE status<>'retired'", now());
+    await run(env, "INSERT INTO audit(by_uid,by_name,action,target,phone,role,detail,created) VALUES(?,?,?,?,?,?,?,?)", u.id, u.name, "Cleared all test data", "Whole app", "", "",
+      `Reports, car checks, km and history${b.chats ? ", updates and chats" : ""}${b.cars ? ", all cars" : ""} · ${files} photo/video/voice files`, now());
+    return json({ ok: true, files });
+  }
   if (p === "/api/audit") { need(u, ["admin"]); if (!u.owner) throw new E("Only the App admin can see this.", 403); return json({ items: await all(env, "SELECT * FROM audit ORDER BY id DESC LIMIT 200") }); }
   if (p === "/api/users/delete" && POST) {   // remove a person; wipe=1 also removes everything they submitted (for test accounts)
     need(u, ["admin"]);
