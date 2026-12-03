@@ -401,11 +401,11 @@ async function rescueIn() {
 /* ================= tabs & router ================= */
 const TABS = {
   driver: [["home", "home", "Home"], ["check", "car", "Start shift"], ["report", "alert", "Report"], ["return", "gauge", "Return km"], ["corner", "chat", "Corner"]],
-  pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["check", "search", "Check"]],
+  pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["history", "list", "History"]],
   garage: [["garage", "wrench", "Garage"], ["check", "search", "Check"]],
   admin: [["dash", "chart", "Overview"], ["board", "board", "Board"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Updates"], ["room", "chat", "Room"], ["more", "gear", "More"]]
 };
-const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: [], garage: [], admin: ["car", "km", "insp", "check", "garage", "settings", "contact", "corner"] };
+const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: ["check"], garage: [], admin: ["history", "car", "km", "insp", "check", "garage", "settings", "contact", "corner"] };
 const page = () => (location.hash.slice(1) || "").split("/")[0];
 const arg = () => decodeURIComponent((location.hash.slice(1) || "").split("/").slice(1).join("/"));
 const allowed = p => TABS[role()].some(t => t[0] === p) || EXTRA[role()].includes(p);
@@ -418,7 +418,7 @@ function render() {
   if (!ME) return;
   const p = page(); if (!allowed(p)) { location.hash = "#" + TABS[role()][0][0]; return; }
   document.getElementById("tabs").innerHTML = tabsHTML();
-  const fn = { home: vHome, check: vCheck, inspect: vInspect, report: vReport, return: vReturn, mine: vMine, board: vBoard, km: vKm, insp: vInsp,
+  const fn = { history: vHistory, home: vHome, check: vCheck, inspect: vInspect, report: vReport, return: vReturn, mine: vMine, board: vBoard, km: vKm, insp: vInsp,
     fleet: vFleet, car: vCar, garage: vGarage, dash: vDash, people: vPeople, more: vMore, settings: vMore, contact: vContact, corner: vCorner, room: vRoom, notices: vNotices }[p];
   V.innerHTML = `<div class="loading">Loading…</div>`; fn(arg()); paintNoticeBar();
 }
@@ -724,6 +724,32 @@ function carUpdatesHTML(L) {
     : `<p class="small muted" style="margin:8px 0">No car checks yet today. They appear here as soon as drivers submit them.</p>`}
     ${rows.length ? `<div class="row" style="justify-content:space-between;padding:10px 0 6px"><span class="tiny muted">${rows.length - nBad} all OK${nBad ? ` · <b style="color:var(--red)">${nBad} with issues</b>` : ""}</span><a class="small" href="#insp">Earlier days ›</a></div>` : ""}</div>`;
 }
+/* History: every reported car, who reported what, and each step with its date */
+let HISTQ = "";
+const dmy = t => { const d = new Date(t + 3 * 3600e3); return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${String(d.getUTCFullYear()).slice(2)}`; };
+function histStep(e) {
+  const w = e.status === "fit" ? (/^Repaired/.test(e.action) ? "Returned to PUMC and fit to drive" : "Checked by PUMC – fit to drive")
+    : e.status === "pumc_hold" ? "At PUMC" : e.status === "sent_garage" ? "Sent to garage" : e.status === "in_garage" ? "Received at garage"
+    : e.status === "acknowledged" ? (/^Hold/.test(e.action) ? "Hold – driver told to call for help" : "Acknowledged by PUMC – return to PUMC") : e.action;
+  return `<div class="tiny" style="display:flex;gap:8px;margin-top:5px"><span style="color:${(ST[e.status] || ST.fit)[1]}">●</span><span><b>${esc(w)}</b> <span class="muted">· ${dmy(e.created)} ${tm(e.created)} · ${esc(e.name)}</span>${e.note ? ` · “${esc(e.note)}”` : ""}</span></div>`;
+}
+async function vHistory(more) {
+  if (!more) V.innerHTML = `<h2>History</h2><p class="small muted" style="margin:-8px 2px 10px">Every reported car: who reported it, what the fault was, and where it went.</p>
+    <div class="card" style="padding:10px 12px"><input id="hq" placeholder="Search a plate…" value="${esc(HISTQ)}" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:16px;text-transform:uppercase"></div><div id="hlist"><div class="loading">Loading…</div></div>`;
+  const q = document.getElementById("hq"); if (!more) q.oninput = () => { clearTimeout(q._t); q._t = setTimeout(() => { HISTQ = q.value; vHistory(); }, 400); };
+  const box = document.getElementById("hlist");
+  try { const j = await api(`/api/history?plate=${encodeURIComponent(HISTQ)}${more ? "&before=" + more : ""}`);
+    const html = j.items.map(r => { const last = r.steps[r.steps.length - 1], done = last && last.status === "fit";
+      const now = done ? "" : `<div class="small" style="margin-top:8px;font-weight:700;color:${(ST[r.status] || ST.fit)[1]}">Now: ${esc(r.status === "pumc_hold" || r.status === "returned" ? "At PUMC" : r.status === "sent_garage" ? "Sent to garage" : r.status === "in_garage" ? "At garage" : r.status === "fit" ? "Fit to drive" : r.status === "acknowledged" ? "Acknowledged – waiting for the car" : "Waiting for PUMC")}</div>`;
+      return `<div class="card" style="border-left:5px solid ${done ? "var(--green)" : "var(--orange)"}">
+        <div class="row" style="justify-content:space-between;flex-wrap:nowrap">${plate(r.plate)}<span class="tiny muted">${dmy(r.created)}</span></div>
+        <div style="margin-top:8px"><b>${esc(r.text || r.label)}</b>${r.text ? `<div class="tiny muted">${esc(r.label)}</div>` : ""}</div>
+        <div class="small" style="margin-top:4px">On ${dmy(r.created)}, reported by <b>${esc(r.name)}</b>${r.staff_id ? ` (ID ${esc(r.staff_id)})` : ""}${r.drivable ? "" : ` · <span style="color:var(--red);font-weight:600">not safe to drive</span>`}</div>
+        ${r.steps.length ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--line)">${r.steps.map(histStep).join("")}</div>` : ""}${now}</div>`; }).join("");
+    if (more) { box.querySelector(".hmore")?.remove(); box.insertAdjacentHTML("beforeend", html); } else box.innerHTML = html || `<div class="card"><p class="small muted" style="margin:0">${HISTQ ? "No reports for that plate." : "No reports yet."}</p></div>`;
+    if (j.next) box.insertAdjacentHTML("beforeend", `<button class="btn ghost full hmore" onclick="this.disabled=true;vHistory(${j.next})">Show older</button>`);
+  } catch (e) { box.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
+}
 function dayPick(d, fn) { return `<input type="date" value="${esc(d)}" max="${ME.today}" onchange="${fn}(this.value)" style="border:1.5px solid var(--line);border-radius:10px;padding:7px 10px;font-size:15px">`; }
 let KMDAY = "";
 async function vKm(_, quiet) {
@@ -817,14 +843,15 @@ async function vDash(_, quiet) {
       <div style="display:flex;align-items:baseline;gap:8px;margin:2px 0 10px"><b style="font-size:40px;color:var(--green);line-height:1">${fit}</b><span class="muted" style="font-size:18px">of ${j.total}</span></div>
       <div style="height:10px;border-radius:8px;background:#eef1f7;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--green)"></div></div>
       <div class="small" style="margin-top:8px;color:${off ? "var(--red)" : "var(--green)"};font-weight:600">${off ? `${off} car${off === 1 ? "" : "s"} off the road` : "All cars on the road ✓"}</div></a>
-     <div style="display:flex;gap:8px;margin:12px 0">
-      ${box(n("reported", "acknowledged"), "Waiting for PUMC", "var(--orange)", "#board")}${box(n("pumc_hold", "returned"), "At PUMC", "var(--amber)", "#board")}${box(n("sent_garage", "in_garage"), "At garage", "var(--red)", "#board")}</div>
+     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 ${n("reported", "acknowledged") ? 6 : 12}px">
+      ${box(n("pumc_hold", "returned"), "At PUMC", "var(--amber)", "#board")}${box(n("sent_garage"), "Sent to garage", "var(--orange)", "#board")}
+      ${box(n("in_garage"), "At garage", "var(--red)", "#board")}${box(j.today.backFit || 0, "Returned to PUMC as fit (today)", "var(--green)", "#history")}</div>
+     ${n("reported", "acknowledged") ? `<a href="#board" class="small" style="display:block;margin:0 4px 12px;color:var(--orange);font-weight:600">⚠️ ${n("reported", "acknowledged")} just reported – waiting to come back to PUMC ›</a>` : ""}
      <div class="card" style="padding:12px 14px"><div class="small muted" style="margin-bottom:6px">Today</div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);text-align:center;gap:4px">
        ${[[j.today.reports, "Reports", "#board"], [j.today.inspections, "Car checks", "#insp"], [j.today.returns, "Returned", "#km"], [(j.today.km || 0).toLocaleString(), "Km", "#km"]].map(([v, l, h]) => `<a href="${h}" style="text-decoration:none;color:inherit"><b style="display:block;font-size:20px">${v}</b><span class="tiny muted">${l}</span></a>`).join("")}</div></div>
-     <h3>Latest activity</h3>${activityHTML(j.events)}
+     <h3>Latest complaints</h3>${complaintsHTML(j.events)}
      ${j.risk && j.risk.length ? riskHTML(j.risk) : ""}`;
-    if (ACTTAB) { const el = document.getElementById("actslides"); if (el) el.scrollLeft = el.clientWidth + 16; }
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
 /* Latest activity: two slides. Complaints = what drivers reported. Status = where each car is now, in plain words */
@@ -868,6 +895,10 @@ function activityHTML(E) {
     <div id="actslides" onscroll="actScroll(this)" style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;gap:16px">
       <div style="flex:0 0 100%;scroll-snap-align:start;min-width:0">${cHTML}</div><div style="flex:0 0 100%;scroll-snap-align:start;min-width:0">${sHTML}</div></div>
     <p class="tiny muted" style="text-align:center;margin:8px 0 0">Swipe for ${ACTTAB ? "Complaints" : "Status"} ↔</p></div>`;
+}
+function complaintsHTML(E) {   // the Complaints slide on its own
+  const h = activityHTML(E), m = h.match(/scroll-snap-align:start;min-width:0">([\s\S]*?)<\/div><div style="flex:0 0 100%/);
+  return `<div class="card" style="padding:6px 12px">${m ? m[1] : ""}<a class="small" href="#history" style="display:block;text-align:center;padding:8px 0 4px">See full history ›</a></div>`;
 }
 function actTab(i) { const el = document.getElementById("actslides"); if (el) el.scrollTo({ left: i * (el.clientWidth + 16), behavior: "smooth" }); }
 function actScroll(el) {
@@ -955,7 +986,7 @@ function vMore() {
    <div class="card"><b>Contact numbers for drivers</b><p class="small muted">Shown on the drivers' Contact page. One per line: name, then the number.</p><textarea id="contacts" rows="4" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:15px" placeholder="PUMC office, +965 5xxx xxxx&#10;Fleet supervisor, +965 6xxx xxxx">${esc((ME.contacts || []).map(c => c.name + ", " + c.phone).join("\n"))}</textarea>
     <button class="btn" style="margin-top:8px" onclick="saveContacts(this)">Save contacts</button></div>
    <div class="card" id="feedcard"><b>Connect the foreman's spreadsheet</b><p class="small muted">Live links the spreadsheet can read. Keep them private: anyone with a link can see the data.</p><div id="feedlinks" class="small muted">Loading…</div></div>
-   <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
+   <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#history">History</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
    ${ME.user.owner ? `<div class="card"><b>Deletion record</b><p class="small muted">Every account and update deleted, by whom and when. Only you can see this, and it can't be erased.</p><div id="auditlist" class="small muted">Loading…</div></div>` : ""}
    <div class="card"><b>Invite people</b><p class="small muted">Send people the app link. They tap “New here? Create an account”, and management approves them under People. No PINs.</p><button class="btn ghost" onclick="shareApp()">Share the app link</button></div>`;
   loadFeed(); if (ME.user.owner) loadAudit();
