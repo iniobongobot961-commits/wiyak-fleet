@@ -500,6 +500,24 @@ async function api(req, env, url, ctx) {
     return json({ counts: c, total: counts.filter(x => x.status !== "retired").reduce((a, x) => a + x.n, 0),
       today: { reports: rep.n, inspections: ins.n, returns: ret.n, km: ret.dist || 0, backFit: back.n }, events, day: d, risk });
   }
+  if (p === "/api/garage/history") {   // each garage visit: when the car was received, when it went back to PUMC, and what was wrong
+    need(u, ["garage", "admin"]);
+    const plateQ = plateKey(q.get("plate")), page = Math.max(0, +q.get("page") || 0);
+    const evs = await all(env, `SELECT e.car_id, e.plate, e.action, e.name, e.note, e.created, c.model FROM events e LEFT JOIN cars c ON c.id=e.car_id
+      WHERE e.action IN (?, ?) ${plateQ ? "AND c.pkey LIKE ?" : ""} ORDER BY e.car_id, e.id`, ACTIONS.receive.label, ACTIONS.repaired.label, ...(plateQ ? ["%" + plateQ + "%"] : []));
+    const visits = [];
+    for (const e of evs) {
+      if (e.action === ACTIONS.receive.label) visits.push({ car_id: e.car_id, plate: e.plate, model: e.model || "", in_at: e.created, in_by: e.name, out_at: null, out_by: "", note: "" });
+      else { const v = [...visits].reverse().find(x => x.car_id === e.car_id && !x.out_at); if (v) Object.assign(v, { out_at: e.created, out_by: e.name, note: e.note || "" }); }
+    }
+    visits.sort((a, b) => b.in_at - a.in_at);
+    const pageRows = visits.slice(page * 30, page * 30 + 30);
+    for (const v of pageRows) {   // the complaint that brought it in
+      const r = await one(env, "SELECT cat, text FROM reports WHERE car_id=? AND created<=? ORDER BY id DESC LIMIT 1", v.car_id, v.in_at);
+      v.problem = r ? [r.cat, r.text].filter(Boolean).join(": ") : "";
+    }
+    return json({ visits: pageRows, total: visits.length, more: visits.length > page * 30 + 30 });
+  }
   if (p === "/api/history") {   // every reported car: who reported what, then each step with its date
     need(u, ["pumc", "admin"]);
     const before = +q.get("before") || 0, plateQ = plateKey(q.get("plate"));
