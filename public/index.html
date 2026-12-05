@@ -842,13 +842,13 @@ async function vDash(_, quiet) {
       <div class="small muted">Cars fit for use</div>
       <div style="display:flex;align-items:baseline;gap:8px;margin:2px 0 10px"><b style="font-size:40px;color:var(--green);line-height:1">${fit}</b><span class="muted" style="font-size:18px">of ${j.total}</span></div>
       <div style="height:10px;border-radius:8px;background:#eef1f7;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--green)"></div></div>
-      <div class="small" style="margin-top:8px;color:${off ? "var(--red)" : "var(--green)"};font-weight:600">${off ? `${off} car${off === 1 ? "" : "s"} off the road` : "All cars on the road ✓"}</div></a>
-     <div class="small" style="margin:14px 4px 0;font-weight:700;color:var(--blue)">${longDate()}</div>
+      <div class="small" style="margin-top:8px;color:var(--green);font-weight:600">${off ? `${off} car${off === 1 ? "" : "s"} off the road` : "All cars on the road ✓"}</div></a>
+     <div class="small" style="margin:14px 4px 0;font-weight:700;color:#800020">${longDate()}</div>
      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 ${n("reported", "acknowledged") ? 6 : 12}px">
-      ${box(n("pumc_hold", "returned"), "At PUMC", "var(--amber)", "#board")}${box(n("sent_garage"), "Sent to garage", "var(--orange)", "#board")}
-      ${box(n("in_garage"), "At garage", "var(--red)", "#board")}${box(j.today.backFit || 0, "Returned to PUMC as fit (today)", "var(--green)", "#history")}</div>
-     ${n("reported", "acknowledged") ? `<a href="#board" class="small" style="display:block;margin:0 4px 12px;color:var(--orange);font-weight:600">⚠️ ${n("reported", "acknowledged")} just reported – waiting to come back to PUMC ›</a>` : ""}
-     <h3>Latest complaints (${todayCars(j.events)})</h3><div class="small" style="margin:-6px 4px 8px;font-weight:700;color:var(--blue)">${longDate()}</div>${complaintsHTML(j.events)}
+      ${box(n("pumc_hold", "returned"), "At PUMC", "#800020", "#board")}${box(n("sent_garage"), "Sent to garage", "#800020", "#board")}
+      ${box(n("in_garage"), "At garage", "#800020", "#board")}${box(j.today.backFit || 0, "Returned to PUMC as fit (today)", "#800020", "#history")}</div>
+     ${n("reported", "acknowledged") ? `<a href="#board" class="small" style="display:block;margin:0 4px 12px;color:#800020;font-weight:600">⚠️ ${n("reported", "acknowledged")} just reported – waiting to come back to PUMC ›</a>` : ""}
+     <h3 style="color:#DC143C">Latest complaints (${todayCars(j.events)})</h3><div class="small" style="margin:-6px 4px 8px;font-weight:700;color:#800020">${longDate()}</div>${complaintsHTML(j.events)}
      ${j.risk && j.risk.length ? riskHTML(j.risk) : ""}`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
@@ -898,7 +898,7 @@ const longDate = () => new Date().toLocaleDateString("en-GB", { weekday: "long",
 const todayCars = E => new Set(E.filter(e => /^(Reported:|Not fit for duty:)/.test(e.action) && dmy(e.created) === dmy(Date.now())).map(e => e.car_id)).size;   // cars reported today
 function complaintsHTML(E) {   // the Complaints slide on its own
   const h = activityHTML(E), m = h.match(/scroll-snap-align:start;min-width:0">([\s\S]*?)<\/div><div style="flex:0 0 100%/);
-  return `<div class="card" style="padding:6px 12px">${m ? m[1] : ""}<a class="small" href="#history" style="display:block;text-align:center;padding:8px 0 4px">See full history ›</a></div>`;
+  return `<div class="card" style="padding:6px 12px">${m ? m[1] : ""}<a class="small" href="#history" style="color:#800020;font-weight:600;display:block;text-align:center;padding:8px 0 4px">See full history ›</a></div>`;
 }
 function actTab(i) { const el = document.getElementById("actslides"); if (el) el.scrollTo({ left: i * (el.clientWidth + 16), behavior: "smooth" }); }
 function actScroll(el) {
