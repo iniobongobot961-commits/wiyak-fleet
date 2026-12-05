@@ -401,7 +401,7 @@ async function rescueIn() {
 /* ================= tabs & router ================= */
 const TABS = {
   driver: [["home", "home", "Home"], ["check", "car", "Start shift"], ["report", "alert", "Report"], ["return", "gauge", "Return km"], ["corner", "chat", "Corner"]],
-  pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["history", "list", "History"]],
+  pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["history", "list", "History"], ["more", "gear", "Settings"]],
   garage: [["garage", "wrench", "Garage"], ["check", "search", "Check"]],
   admin: [["dash", "chart", "Overview"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Updates"], ["room", "chat", "Room"], ["more", "gear", "More"]]
 };
@@ -979,10 +979,12 @@ function personForm(id) {
       closeSheet(); toast("Saved ✓"); vPeople(); } catch (err) { document.getElementById("perr").textContent = err.message; e.target.disabled = false; } };
 }
 function vMore() {
-  V.innerHTML = `<h2>More</h2>
+  if (role() === "pumc") { V.innerHTML = `<h2>Settings</h2>
    <div class="card"><b>Shifts</b><p class="small muted">One per line. Drivers pick these when they inspect or return a car.</p><textarea id="shifts" rows="5" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:15px">${esc(ME.shifts.join("\n"))}</textarea>
     <button class="btn" style="margin-top:8px" onclick="saveShifts(this)">Save shifts</button></div>
    <div class="card"><b>Help number</b><p class="small muted">Shown to a driver when PUMC replies “Hold: call for help”.</p><div class="row" style="flex-wrap:nowrap"><input id="helpno" type="tel" value="${esc(ME.help || "")}" style="flex:1;min-width:0;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:17px;font-weight:700"><button class="btn" onclick="saveHelp(this)">Save</button></div></div>
+`; return; }
+  V.innerHTML = `<h2>More</h2>
    <div class="card"><b>Contact numbers for drivers</b><p class="small muted">Shown on the drivers' Contact page. One per line: name, then the number.</p><textarea id="contacts" rows="4" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:15px" placeholder="PUMC office, +965 5xxx xxxx&#10;Fleet supervisor, +965 6xxx xxxx">${esc((ME.contacts || []).map(c => c.name + ", " + c.phone).join("\n"))}</textarea>
     <button class="btn" style="margin-top:8px" onclick="saveContacts(this)">Save contacts</button></div>
    <div class="card" id="feedcard"><b>Connect the foreman's spreadsheet</b><p class="small muted">Live links the spreadsheet can read. Keep them private: anyone with a link can see the data.</p><div id="feedlinks" class="small muted">Loading…</div></div>
