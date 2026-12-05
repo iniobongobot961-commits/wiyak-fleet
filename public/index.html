@@ -402,7 +402,7 @@ async function rescueIn() {
 const TABS = {
   driver: [["home", "home", "Home"], ["check", "car", "Start shift"], ["report", "alert", "Report"], ["return", "gauge", "Return km"], ["corner", "chat", "Corner"]],
   pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["history", "list", "History"], ["more", "gear", "Settings"]],
-  garage: [["garage", "wrench", "Garage"], ["check", "search", "Check"]],
+  garage: [["garage", "wrench", "Garage"], ["ghist", "list", "History"]],
   admin: [["dash", "chart", "Overview"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Updates"], ["room", "chat", "Room"], ["more", "gear", "More"]]
 };
 const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: ["check"], garage: [], admin: ["history", "car", "check", "settings", "contact", "corner"] };
@@ -419,7 +419,7 @@ function render() {
   const p = page(); if (!allowed(p)) { location.hash = "#" + TABS[role()][0][0]; return; }
   document.getElementById("tabs").innerHTML = tabsHTML();
   const fn = { history: vHistory, home: vHome, check: vCheck, inspect: vInspect, report: vReport, return: vReturn, mine: vMine, board: vBoard, km: vKm, insp: vInsp,
-    fleet: vFleet, car: vCar, garage: vGarage, dash: vDash, people: vPeople, more: vMore, settings: vMore, contact: vContact, corner: vCorner, room: vRoom, notices: vNotices }[p];
+    fleet: vFleet, car: vCar, garage: vGarage, ghist: vGHist, dash: vDash, people: vPeople, more: vMore, settings: vMore, contact: vContact, corner: vCorner, room: vRoom, notices: vNotices }[p];
   V.innerHTML = `<div class="loading">Loading…</div>`; fn(arg()); paintNoticeBar();
 }
 async function poll() {
@@ -775,6 +775,31 @@ async function vInsp(_, quiet) {
 function setInDay(d) { INDAY = d; vInsp(); }
 
 /* ================= garage ================= */
+/* Garage history: every car received at the garage and when it went back to PUMC, newest first, searchable by plate */
+let GH = { q: "", page: 0, rows: [] };
+async function vGHist() {
+  V.innerHTML = `<h2>Garage history</h2>
+   <input id="ghq" placeholder="Search by plate" value="${esc(GH.q)}" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;font-size:16px;margin-bottom:12px">
+   <div id="ghl"><p class="small muted">Loading…</p></div>`;
+  let t; document.getElementById("ghq").oninput = e => { clearTimeout(t); t = setTimeout(() => { GH.q = e.target.value; ghLoad(true); }, 350); };
+  ghLoad(true);
+}
+async function ghLoad(first) {
+  const box = document.getElementById("ghl"); if (!box) return;
+  try { if (first) { GH.page = 0; GH.rows = []; } const j = await api(`/api/garage/history?page=${GH.page}${GH.q ? "&plate=" + encodeURIComponent(GH.q) : ""}`);
+    GH.rows = GH.rows.concat(j.visits);
+    const d = t => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kuwait" });
+    const days = v => { const n = Math.max(0, Math.round(((v.out_at || Date.now()) - v.in_at) / 864e5)); return n === 0 ? "same day" : n + " day" + (n === 1 ? "" : "s"); };
+    box.innerHTML = GH.rows.length ? `<p class="small muted" style="margin:0 4px 8px">${j.total} garage visit${j.total === 1 ? "" : "s"}${GH.q ? " found" : ""}</p><div class="card" style="padding:4px 14px">` + GH.rows.map(v => `
+      <div class="item" style="display:block;padding:12px 0"><div class="row" style="justify-content:space-between">${plate(v.plate)}<span class="small muted">${esc(v.model)}</span></div>
+       <div class="small" style="margin-top:6px"><b style="color:var(--blue)">Received:</b> ${d(v.in_at)}</div>
+       <div class="small"><b style="color:var(--blue)">Back to PUMC:</b> ${v.out_at ? d(v.out_at) : `<b style="color:#9a6a00">Still in garage</b>`} <span class="muted">· ${days(v)}</span></div>
+       ${v.problem ? `<div class="small muted" style="margin-top:4px">Problem: ${esc(v.problem)}</div>` : ""}${v.note ? `<div class="small muted">Garage note: ${esc(v.note)}</div>` : ""}</div>`).join("") + `</div>`
+      + (j.more ? `<button class="btn ghost full" id="ghm" style="margin-top:10px">Show older visits</button>` : "")
+      : `<div class="card"><p class="small muted" style="margin:0">${GH.q ? "No garage visits for that plate." : "No cars have been received at the garage yet."}</p></div>`;
+    const m = document.getElementById("ghm"); if (m) m.onclick = () => { GH.page++; ghLoad(false); };
+  } catch (e) { box.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
+}
 async function vGarage(_, quiet) {
   try { const [a, b, c] = await Promise.all([api("/api/cars?status=sent_garage"), api("/api/cars?status=in_garage"), api("/api/cars?status=returned")]);
     const row = x => `<div class="item"><div class="grow">${plate(x.plate)} <span class="small muted">${esc(x.model || "")}</span><div class="tiny muted">since ${ago(x.updated)}</div>${probHTML(x)}<div class="row" style="margin-top:8px">${actBtns(x)}${role() === "admin" ? `<a class="btn ghost sm" href="#car/${x.id}">History ›</a>` : ""}</div></div></div>`;
