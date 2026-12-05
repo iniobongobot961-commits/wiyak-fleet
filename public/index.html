@@ -29,7 +29,7 @@ nav.tabs a.on::before{content:"";position:absolute;top:0;left:25%;right:25%;heig
 nav.tabs a.on{color:var(--blue);font-weight:600}nav.tabs a.on i{transform:scale(1.08)}
 nav.tabs a .nb{position:absolute;top:3px;left:calc(50% + 6px)}
 .card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);border:1px solid var(--line);padding:16px;margin-bottom:12px}
-h2{font-size:21px;font-weight:600;margin:6px 2px 12px;letter-spacing:-.01em;color:var(--blue)}h3{font-size:12px;font-weight:600;margin:20px 2px 8px;color:var(--gold);text-transform:uppercase;letter-spacing:.09em}b{font-weight:600}
+h2{font-size:21px;font-weight:600;margin:6px 2px 12px;letter-spacing:-.01em;color:var(--blue)}h3{font-size:12px;font-weight:600;margin:20px 2px 8px;color:var(--blue);text-transform:uppercase;letter-spacing:.09em}b{font-weight:600}
 .muted{color:var(--muted)}.small{font-size:13.5px}.tiny{font-size:12px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:10px;padding:12px 16px;font-weight:600;font-size:15px;background:var(--blue);color:#fff;cursor:pointer;text-decoration:none}
 .btn.full{width:100%}.btn.ghost{background:#fff;color:var(--blue);border:1px solid #c9ced8}.btn svg{width:17px;height:17px}.btn.sm{padding:8px 12px;font-size:13.5px;border-radius:10px}
@@ -710,12 +710,12 @@ async function vBoard(_, quiet) {
      ${sec("Back from garage – check & confirm", by("returned"), "None.")}`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
 }
-/* "Assigned car updates by drivers": today's morning car checks, one line each, tap to open */
+/* "Car updates by drivers": today's morning car checks, one line each, tap to open */
 function carUpdatesHTML(L) {
   const rows = L.map(r => { const ch = JSON.parse(r.checks || "{}"), bad = CHECKS.filter(([k]) => ch[k] === "issue").map(([, l]) => l); return { r, bad }; })
     .sort((a, b) => (b.bad.length > 0) - (a.bad.length > 0) || b.r.created - a.r.created);
   const nBad = rows.filter(x => x.bad.length).length;
-  return `<h3>Assigned car updates by drivers (${rows.length} today)</h3><div class="card" id="cupd" style="padding:6px 14px">${rows.length ? rows.map(({ r, bad }) => `<details style="border-bottom:1px solid var(--line);padding:10px 0">
+  return `<h3>Car updates by drivers (${rows.length} today)</h3><div class="card" id="cupd" style="padding:6px 14px">${rows.length ? rows.map(({ r, bad }) => `<details style="border-bottom:1px solid var(--line);padding:10px 0">
       <summary style="list-style:none;cursor:pointer;display:flex;gap:10px;align-items:center"><span style="font-size:18px">${bad.length ? "⚠️" : "✅"}</span>
         <div style="flex:1;min-width:0">${plate(r.plate)} <b class="small">${(r.km || 0).toLocaleString()} km</b><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.name)}${r.staff_id ? " · ID " + esc(r.staff_id) : ""} · ${tm(r.created)} · ${esc(r.shift)}</div></div><span class="muted small">▾</span></summary>
       <div style="margin-top:8px">${bad.length ? `<div class="danger" style="margin:0 0 8px">Issues: ${esc(bad.join(", "))}</div>` : `<div class="small" style="color:var(--green);font-weight:600">Car check completed ✓ All OK</div>`}
@@ -999,11 +999,12 @@ function resetApp() {
     <p class="small">This deletes <b>every report, car check, km reading, photo, video and the whole history</b>. Every car goes back to “Fit for use”.</p>
     <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" id="rchat" checked> Also delete Updates, Management Room messages and Driver's Corner posts</label>
     <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:8px 0 12px"><input type="checkbox" id="rcars"> Also delete all cars (only if they were test cars)</label>
+    <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:-4px 0 12px"><input type="checkbox" id="raudit"> Also clear the Deletion record (before going live only). One line saying when the app started fresh is kept.</label>
     <p class="small muted">People, Staff IDs and settings are kept. This can't be undone.</p>
     <label class="f">Type <b>CLEAR</b> to confirm<input id="rconf" autocomplete="off" style="text-transform:uppercase"></label>
     <p class="err" id="rerr"></p><button class="btn full red" id="rgo">Clear all test data</button><button class="btn ghost full" style="margin-top:8px" onclick="closeSheet()">Cancel</button>`);
   box.querySelector("#rgo").onclick = async e => { e.target.disabled = true; e.target.textContent = "Clearing…";
-    try { const j = await api("/api/reset", { body: { confirm: document.getElementById("rconf").value, chats: document.getElementById("rchat").checked, cars: document.getElementById("rcars").checked } });
+    try { const j = await api("/api/reset", { body: { confirm: document.getElementById("rconf").value, chats: document.getElementById("rchat").checked, cars: document.getElementById("rcars").checked, audit: document.getElementById("raudit").checked } });
       closeSheet(); toast(`All test data cleared ✓ (${j.files} files)`); location.hash = "#dash"; }
     catch (err) { document.getElementById("rerr").textContent = err.message; e.target.disabled = false; e.target.textContent = "Clear all test data"; } };
 }
