@@ -403,9 +403,9 @@ const TABS = {
   driver: [["home", "home", "Home"], ["check", "car", "Start shift"], ["report", "alert", "Report"], ["return", "gauge", "Return km"], ["corner", "chat", "Corner"]],
   pumc: [["board", "board", "Board"], ["km", "gauge", "Km today"], ["insp", "camera", "Car checks"], ["history", "list", "History"]],
   garage: [["garage", "wrench", "Garage"], ["check", "search", "Check"]],
-  admin: [["dash", "chart", "Overview"], ["board", "board", "Board"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Updates"], ["room", "chat", "Room"], ["more", "gear", "More"]]
+  admin: [["dash", "chart", "Overview"], ["fleet", "car", "Fleet"], ["people", "users", "People"], ["notices", "megaphone", "Updates"], ["room", "chat", "Room"], ["more", "gear", "More"]]
 };
-const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: ["check"], garage: [], admin: ["history", "car", "km", "insp", "check", "garage", "settings", "contact", "corner"] };
+const EXTRA = { driver: ["inspect", "mine", "contact"], pumc: ["check"], garage: [], admin: ["history", "car", "check", "settings", "contact", "corner"] };
 const page = () => (location.hash.slice(1) || "").split("/")[0];
 const arg = () => decodeURIComponent((location.hash.slice(1) || "").split("/").slice(1).join("/"));
 const allowed = p => TABS[role()].some(t => t[0] === p) || EXTRA[role()].includes(p);
@@ -798,7 +798,7 @@ async function vFleet() {
 }
 function fleetList() {
   const q = (document.getElementById("fq").value || "").toUpperCase().replace(/[\s\-\/\.]/g, "");
-  const L = CACHE.cars.filter(c => (!FFILTER || c.status === FFILTER) && (!q || (c.plate + c.model).toUpperCase().replace(/[\s\-\/\.]/g, "").includes(q)));
+  const L = CACHE.cars.filter(c => (!FFILTER || FFILTER.split(",").includes(c.status)) && (!q || (c.plate + c.model).toUpperCase().replace(/[\s\-\/\.]/g, "").includes(q)));
   document.getElementById("flist").innerHTML = L.length ? L.slice(0, 300).map(c => `<a class="item" style="text-decoration:none;color:inherit" href="#car/${c.id}"><div class="grow">${plate(c.plate)} <span class="small muted">${esc(c.model || "")}</span>${c.last_km ? `<div class="tiny muted">${c.last_km.toLocaleString()} km</div>` : ""}${c.risk ? `<div style="margin-top:4px">${riskTag(c.risk)}</div>` : ""}</div>${badge(c.status)}</a>`).join("")
     : `<p class="muted small" style="margin:0">${CACHE.cars.length ? "No cars match." : "No cars yet." + (role() === "admin" ? " Tap “Add cars” to add your fleet." : "")}</p>`;
 }
@@ -835,7 +835,7 @@ async function carEdit(id, o) { try { await api("/api/car/edit", { body: { id, .
 async function vDash(_, quiet) {
   try { const j = await api("/api/dash"), c = j.counts, n = (...L) => L.reduce((a, s) => a + (c[s] || 0), 0);
     const fit = n("fit"), off = j.total - fit, pct = j.total ? Math.round(fit / j.total * 100) : 0;
-    const box = (num, label, color, href) => `<a href="${href}" style="flex:1;text-decoration:none;color:inherit;background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 10px;text-align:center;border-top:4px solid ${color}">
+    const box = (num, label, color, href, f) => `<a href="${href}" ${f ? `onclick="FFILTER='${f}'"` : ""} style="flex:1;text-decoration:none;color:inherit;background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 10px;text-align:center;border-top:4px solid ${color}">
       <b style="display:block;font-size:26px;color:${color}">${num}</b><span class="tiny" style="color:var(--muted);font-weight:600">${label}</span></a>`;
     V.innerHTML = `
      <a href="#fleet" onclick="FFILTER=''" class="card" style="display:block;text-decoration:none;color:inherit;padding:18px">
@@ -845,9 +845,9 @@ async function vDash(_, quiet) {
       <div class="small" style="margin-top:8px;color:var(--green);font-weight:600">${off ? `${off} car${off === 1 ? "" : "s"} off the road` : "All cars on the road ✓"}</div></a>
      <div class="small" style="margin:14px 4px 0;font-weight:700;color:#800020">${longDate()}</div>
      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 ${n("reported", "acknowledged") ? 6 : 12}px">
-      ${box(n("pumc_hold", "returned"), "At PUMC", "#800020", "#board")}${box(n("sent_garage"), "Sent to garage", "#800020", "#board")}
-      ${box(n("in_garage"), "At garage", "#800020", "#board")}${box(j.today.backFit || 0, "Returned to PUMC as fit (today)", "#800020", "#history")}</div>
-     ${n("reported", "acknowledged") ? `<a href="#board" class="small" style="display:block;margin:0 4px 12px;color:#800020;font-weight:600">⚠️ ${n("reported", "acknowledged")} just reported – waiting to come back to PUMC ›</a>` : ""}
+      ${box(n("pumc_hold", "returned"), "At PUMC", "#800020", "#fleet", "pumc_hold,returned")}${box(n("sent_garage"), "Sent to garage", "#800020", "#fleet", "sent_garage")}
+      ${box(n("in_garage"), "At garage", "#800020", "#fleet", "in_garage")}${box(j.today.backFit || 0, "Returned to PUMC as fit (today)", "#800020", "#history")}</div>
+     ${n("reported", "acknowledged") ? `<a href="#fleet" onclick="FFILTER='reported,acknowledged'" class="small" style="display:block;margin:0 4px 12px;color:#800020;font-weight:600">⚠️ ${n("reported", "acknowledged")} just reported – waiting to come back to PUMC ›</a>` : ""}
      <h3 style="color:#DC143C">Latest complaints (${todayCars(j.events)})</h3><div class="small" style="margin:-6px 4px 8px;font-weight:700;color:#800020">${longDate()}</div>${complaintsHTML(j.events)}
      ${j.risk && j.risk.length ? riskHTML(j.risk) : ""}`;
   } catch (e) { if (!quiet) V.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }
@@ -986,7 +986,7 @@ function vMore() {
    <div class="card"><b>Contact numbers for drivers</b><p class="small muted">Shown on the drivers' Contact page. One per line: name, then the number.</p><textarea id="contacts" rows="4" style="width:100%;border:1.5px solid var(--line);border-radius:12px;padding:10px;font-size:15px" placeholder="PUMC office, +965 5xxx xxxx&#10;Fleet supervisor, +965 6xxx xxxx">${esc((ME.contacts || []).map(c => c.name + ", " + c.phone).join("\n"))}</textarea>
     <button class="btn" style="margin-top:8px" onclick="saveContacts(this)">Save contacts</button></div>
    <div class="card" id="feedcard"><b>Connect the foreman's spreadsheet</b><p class="small muted">Live links the spreadsheet can read. Keep them private: anyone with a link can see the data.</p><div id="feedlinks" class="small muted">Loading…</div></div>
-   <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#km">Km returns</a><a class="btn ghost sm" href="#history">History</a><a class="btn ghost sm" href="#insp">Start of shift</a><a class="btn ghost sm" href="#garage">Garage view</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
+   <div class="card"><b>Other views</b><div class="row" style="margin-top:8px"><a class="btn ghost sm" href="#contact">Contact list</a><a class="btn ghost sm" href="#history">History</a><a class="btn ghost sm" href="#check">Check a car</a></div></div>
    ${ME.user.owner ? `<div class="card" style="border:1.5px solid var(--red)"><b style="color:var(--red)">Start fresh</b><p class="small muted">Clear all test data before the app goes live. People, Staff IDs and settings stay.</p><button class="btn ghost full" style="color:var(--red);border-color:var(--red)" onclick="resetApp()">Clear all test data</button></div>` : ""}
    ${ME.user.owner ? `<div class="card"><b>Deletion record</b><p class="small muted">Every account and update deleted, by whom and when. Only you can see this, and it can't be erased.</p><div id="auditlist" class="small muted">Loading…</div></div>` : ""}
    <div class="card"><b>Invite people</b><p class="small muted">Send people the app link. They tap “New here? Create an account”, and management approves them under People. No PINs.</p><button class="btn ghost" onclick="shareApp()">Share the app link</button></div>`;
