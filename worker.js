@@ -565,7 +565,8 @@ async function api(req, env, url, ctx) {
     for (const t of ["reports", "inspections", "returns", "events"]) await run(env, `DELETE FROM ${t}`);
     if (b.chats) for (const t of ["notice_reads", "notices", "mroom", "motiv"]) await run(env, `DELETE FROM ${t}`);
     if (b.cars) await run(env, "DELETE FROM cars"); else await run(env, "UPDATE cars SET status='fit', last_km=NULL, updated=? WHERE status<>'retired'", now());
-    await run(env, "INSERT INTO audit(by_uid,by_name,action,target,phone,role,detail,created) VALUES(?,?,?,?,?,?,?,?)", u.id, u.name, "Cleared all test data", "Whole app", "", "",
+    if (b.audit) await run(env, "DELETE FROM audit");   // one-time clean start before going live; the line below still records that it happened
+    await run(env, "INSERT INTO audit(by_uid,by_name,action,target,phone,role,detail,created) VALUES(?,?,?,?,?,?,?,?)", u.id, u.name, b.audit ? "Started fresh" : "Cleared all test data", "Whole app", "", "",
       `Reports, car checks, km and history${b.chats ? ", updates and chats" : ""}${b.cars ? ", all cars" : ""} · ${files} photo/video/voice files`, now());
     return json({ ok: true, files });
   }
