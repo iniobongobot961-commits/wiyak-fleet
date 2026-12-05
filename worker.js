@@ -605,9 +605,11 @@ async function api(req, env, url, ctx) {
     await run(env, "INSERT INTO users(phone,name,role,staff_id,created) VALUES(?,?,?,?,?)", phone, name, role, sid, now());
     return json({ ok: true });
   }
-  if (p === "/api/settings" && POST) {
-    need(u, ["admin"]);
+  if (p === "/api/settings" && POST) {   // shifts and the help number belong to PUMC; contacts stay with Management
+    need(u, ["admin", "pumc"]);
     const b = await body(req), out = { ok: true };
+    if (u.role === "pumc" && b.contacts != null) throw new E("Only Management can change the contact list.", 403);
+    if (u.role === "admin" && (b.shifts || b.help_phone != null)) throw new E("Shifts and the help number are set by PUMC.", 403);
     const save = (k, v) => run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", k, JSON.stringify(v));
     if (b.shifts) {
       const shifts = (Array.isArray(b.shifts) ? b.shifts : []).map(s => String(s).trim().slice(0, 20)).filter(Boolean).slice(0, 10);
